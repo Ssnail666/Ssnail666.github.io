@@ -211,6 +211,110 @@ html:not([data-theme="dark"]) .icon-moon { display: none; }
   font-size: 15px;
 }
 
+/* 灵感页 */
+.page-header { padding: 64px 0 8px; }
+.page-header h1 {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin-bottom: 10px;
+}
+.page-header .tagline { margin-bottom: 0; }
+.list-desc {
+  color: var(--text-muted);
+  font-size: 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.idea-card, .output-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px 22px;
+  margin-top: 16px;
+}
+.idea-card:hover { border-color: var(--accent); }
+.idea-card.idea-done { border-left: 4px solid #22a06b; }
+
+.idea-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+.idea-title { font-size: 16px; font-weight: 600; }
+.idea-card p, .output-card p { color: var(--text-muted); font-size: 14px; }
+.idea-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.idea-date { font-size: 12px; color: var(--text-muted); }
+
+.status {
+  font-size: 12px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.status-idea { background: var(--accent-light); color: var(--accent); }
+.status-wip { background: rgba(250, 204, 21, 0.18); color: #a16207; }
+html[data-theme="dark"] .status-wip { color: #fbbf24; }
+.status-done { background: rgba(34, 160, 107, 0.14); color: #1a7f55; }
+html[data-theme="dark"] .status-done { color: #4ade80; }
+
+.progress {
+  background: var(--code-bg);
+  border-radius: 999px;
+  height: 8px;
+  margin: 10px 0 6px;
+  overflow: hidden;
+}
+.progress-bar {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 0.4s;
+}
+.progress-label { font-size: 12px !important; margin-bottom: 10px !important; }
+
+.changelog {
+  list-style: none;
+  margin: 0 !important;
+  font-size: 13px;
+}
+.changelog li {
+  padding: 6px 0;
+  border-top: 1px dashed var(--border);
+  color: var(--text-muted);
+}
+.changelog li strong { color: var(--text); }
+
+/* 可折叠步骤 */
+.steps { margin-top: 10px; }
+.steps summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--accent);
+  user-select: none;
+  padding: 4px 0;
+}
+.steps summary:hover { text-decoration: underline; }
+.step-list {
+  margin: 10px 0 8px 22px !important;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.step-list li { margin-bottom: 6px; }
+.step-note { font-size: 12px !important; margin-bottom: 4px !important; }
+.step-note a { color: var(--accent); }
+
 /* Footer */
 .site-footer {
   border-top: 1px solid var(--border);

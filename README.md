@@ -21,6 +21,7 @@ git add . && git commit -m "post: 文章标题" && git push
 ```
 blog/
 ├── index.html                       # 首页（文章列表 + 个人介绍）
+├── ideas.html                       # 灵感页（想做的东西 / 持续输出 / 做的成果）
 ├── about.html                       # 关于我
 ├── 404.html                         # 404 页面
 ├── css/style.css                    # 全站样式（含深色模式变量）
@@ -28,6 +29,13 @@ blog/
     ├── hello-world.html
     └── github-pages-deploy.html
 ```
+
+## 灵感页使用方式
+
+- **想做的东西**：新想法加一个 `idea-card` 块，状态用 `status-idea`（想法中）
+- **持续输出**：进行中的事，用 `output-card` 展示进度条和更新记录
+- **做的成果**：完成的东西挪到这里，状态改 `status-done`，并用 `<details class="steps">` 折叠面板记录制作过程和步骤
+- 循环：想法 → 进行中 → 成果，走完即闭环
 
 ## 后续可扩展
 

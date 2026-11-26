@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>灵感 | Ssnail666</title>
+  <meta name="description" content="Ssnail666 的灵感清单：想做的东西和持续更新的输出">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="theme-toggle-wrap">
+    <button id="theme-toggle" aria-label="切换深色模式">
+      <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+    </button>
+  </div>
+
+  <main class="container">
+    <header class="page-header">
+      <h1>💡 灵感清单</h1>
+      <p class="tagline">这里记录两样东西：<strong>想做的东西</strong>（待办的想法）和<strong>持续输出</strong>（正在推进的事）。想法不嫌多，落地才算数。</p>
+    </header>
+
+    <!-- 想做的东西 -->
+    <section class="posts">
+      <h2 class="list-title">想做的东西</h2>
+
+      <!-- 新想法复制下面整个 <div class="idea-card"> 块，放在最上面 -->
+      <div class="idea-card">
+        <div class="idea-head">
+          <span class="idea-title">自动生成文章列表的小脚本</span>
+          <span class="status status-wip">开发中</span>
+        </div>
+        <p>写一个 Node 脚本扫描 posts/ 目录，自动更新 index.html 的文章列表和 RSS，省去手动维护。</p>
+        <div class="idea-foot">
+          <span class="idea-date">记录于 2026 年 11 月 26 日</span>
+          <div class="tags"><span class="tag">工具</span><span class="tag">博客</span></div>
+        </div>
+      </div>
+
+      <div class="idea-card">
+        <div class="idea-head">
+          <span class="idea-title">给博客加上 giscus 评论系统</span>
+          <span class="status status-idea">想法中</span>
+        </div>
+        <p>基于 GitHub Discussions，免费无广告，还能把评论变成 GitHub 上的互动。</p>
+        <div class="idea-foot">
+          <span class="idea-date">记录于 2026 年 11 月 26 日</span>
+          <div class="tags"><span class="tag">博客</span></div>
+        </div>
+      </div>
+
+      <div class="idea-card">
+        <div class="idea-head">
+          <span class="idea-title">每周一篇技术笔记，坚持 52 周</span>
+          <span class="status status-idea">想法中</span>
+        </div>
+        <p>用输出倒逼输入。每篇文章都从「学 → 仿 → 写」走一遍，年底回头看会很有成就感。</p>
+        <div class="idea-foot">
+          <span class="idea-date">记录于 2026 年 11 月 26 日</span>
+          <div class="tags"><span class="tag">写作</span><span class="tag">挑战</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 持续输出 -->
+    <section class="posts">
+      <h2 class="list-title">持续输出</h2>
+
+      <div class="output-card">
+        <div class="idea-head">
+          <span class="idea-title">这个博客本身</span>
+          <span class="status status-wip">进行中</span>
+        </div>
+        <div class="progress">
+          <div class="progress-bar" style="width: 4%;"></div>
+        </div>
+        <p class="progress-label">目标：52 篇 / 已完成：2 篇</p>
+        <ul class="changelog">
+          <li><strong>2026-11-26</strong> — 博客上线，发布两篇开篇文章</li>
+          <li><strong>2026-11-26</strong> — 新增灵感页面，开始记录想法</li>
+        </ul>
+      </div>
+
+      <div class="output-card">
+        <div class="idea-head">
+          <span class="idea-title">GitHub 开源小工具</span>
+          <span class="status status-idea">筹备中</span>
+        </div>
+        <div class="progress">
+          <div class="progress-bar" style="width: 0%;"></div>
+        </div>
+        <p class="progress-label">目标：完成第一个开源仓库</p>
+        <ul class="changelog">
+          <li><strong>待开始</strong> — 从博客配套的小脚本做起</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 已落地的成果 -->
+    <section class="posts">
+      <h2 class="list-title">做的成果</h2>
+      <p class="list-desc">已经做完、可以拿出来说的东西。想法 → 进行中 → 成果，走完这条线才算闭环。</p>
+
+      <!-- 完成一个想法后，把它挪到这个区块，状态改成「已完成」，并补上过程步骤 -->
+      <div class="idea-card idea-done">
+        <div class="idea-head">
+          <span class="idea-title">零依赖个人博客上线</span>
+          <span class="status status-done">✅ 已完成</span>
+        </div>
+        <p>纯 HTML/CSS 手写，托管在 GitHub Pages，支持深色模式与中文排版优化。线上地址：<a href="https://Ssnail666.github.io" target="_blank" rel="noopener">Ssnail666.github.io</a></p>
+
+        <details class="steps">
+          <summary>展开制作过程</summary>
+          <ol class="step-list">
+            <li>确定技术选型：对比 Hexo / Hugo / 纯静态，最终选择零依赖方案，理由是免环境、永久可用</li>
+            <li>设计页面结构：首页（文章列表）、关于页、文章页、404 页</li>
+            <li>编写全站样式：CSS 变量实现深色/浅色双主题，localStorage 记忆用户选择</li>
+            <li>中文化优化：中文字体栈、中文日期格式、响应式排版</li>
+            <li>创建 GitHub 仓库 Ssnail666.github.io，git push 部署</li>
+            <li>验证线上访问正常（HTTP 200），博客正式上线</li>
+          </ol>
+          <p class="step-note">⏱ 总耗时约 1 小时 · 相关文章：<a href="posts/github-pages-deploy.html">零依赖搭建 GitHub Pages 博客完整指南</a></p>
+        </details>
+
+        <div class="idea-foot">
+          <span class="idea-date">完成于 2026 年 11 月 26 日</span>
+          <div class="tags"><span class="tag">网站</span></div>
+        </div>
+      </div>
+
+      <div class="idea-card idea-done">
+        <div class="idea-head">
+          <span class="idea-title">前两篇技术文章</span>
+          <span class="status status-done">✅ 已完成</span>
+        </div>
+        <p>《为什么程序员要写作》与《零依赖搭建 GitHub Pages 博客完整指南》，正式开始「学 → 仿 → 写」的输出循环。</p>
+
+        <details class="steps">
+          <summary>展开创作过程</summary>
+          <ol class="step-list">
+            <li>明确写作动机：用输出倒逼输入，写作能把模糊理解变清晰</li>
+            <li>选题：一篇讲心法（为什么写），一篇讲干货（怎么搭），心法 + 干货组合开局</li>
+            <li>写作过程即踩坑过程：文章里的每个命令都实际跑过一遍</li>
+            <li>排版上线：按博客文章模板排版，随博客一起发布</li>
+          </ol>
+          <p class="step-note">⏱ 总耗时约 2 小时 · 成果链接：<a href="posts/hello-world.html">第一篇</a> · <a href="posts/github-pages-deploy.html">第二篇</a></p>
+        </details>
+
+        <div class="idea-foot">
+          <span class="idea-date">完成于 2026 年 11 月 26 日</span>
+          <div class="tags"><span class="tag">文章</span></div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="site-footer">
+      <p>© 2026 <a href="https://github.com/Ssnail666" target="_blank" rel="noopener">Ssnail666</a> · 由 <a href="https://pages.github.com" target="_blank" rel="noopener">GitHub Pages</a> 强力驱动</p>
+      <p class="back-link" style="margin-top:12px;"><a href="index.html">← 返回首页</a></p>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var btn = document.getElementById('theme-toggle');
+      var saved = localStorage.getItem('theme');
+      if (saved) root.setAttribute('data-theme', saved);
+      btn.addEventListener('click', function () {
+        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-theme', next);
+        localStorage.setItem('theme', next);
+      });
+    })();
+  </script>
+</body>
+</html>
