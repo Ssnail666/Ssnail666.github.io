@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>用 AI 当写作搭档，但别让它替你思考 | Ssnail666</title>
+  <meta name="description" content="AI 能让你产出变多，也可能让你的成长变少。聊聊程序员如何在「学→仿→写」闭环里正确使用 AI。">
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+  <div class="theme-toggle-wrap">
+    <button id="theme-toggle" aria-label="切换深色模式">
+      <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+    </button>
+  </div>
+
+  <main class="container">
+    <article class="article">
+      <p class="article-meta"><time>2026 年 11 月 27 日</time><span class="dot">·</span>笔记<span class="dot">·</span>约 6 分钟</p>
+      <h1>用 AI 当写作搭档，但别让它替你思考</h1>
+
+      <p>昨天我说，写出来的东西才是资产。今天想补一句：<strong>思考的过程才是复利</strong>。</p>
+
+      <p>这周我开始认真尝试用 AI 辅助写作，然后踩到一个很反直觉的坑——AI 能让你「产出」变多，但如果不小心，它也会让你的成长变少。</p>
+
+      <h2>一个让我后背发凉的测试</h2>
+      <p>我把一篇自己写了两小时的文章，让 AI 重写一遍。结果它写得更快、更顺、结构还更漂亮。我差点直接用了。</p>
+      <p>但停下来一想：如果这篇是 AI 写的，那我这两小时的思考去哪了？读者看到的是一篇好文章，而我得到的，只是一个「看起来很忙」的下午。</p>
+
+      <h2>AI 是搭档，不是代笔</h2>
+      <p>后来我把规则定成「三件事交给它，三件事留给自己」。</p>
+      <p><strong>交给 AI：</strong></p>
+      <ul>
+        <li><strong>找角度</strong>——同一个题目，让它列 5 个切入点，挑一个我没想到的</li>
+        <li><strong>挑毛病</strong>——把草稿丢给它，问「哪里逻辑跳步了、哪里是废话」</li>
+        <li><strong>做对照</strong>——让它写一个反面版本，我比一比到底差在哪</li>
+      </ul>
+      <p><strong>留给自己：</strong></p>
+      <ul>
+        <li><strong>核心观点</strong>——那句「我真正相信什么」，必须是我的</li>
+        <li><strong>真实经历</strong>——踩过的坑、具体的数字，AI 编不出来</li>
+        <li><strong>最终判断</strong>——删改取舍，我说了算</li>
+      </ul>
+
+      <h2>放回「学 → 仿 → 写」里看</h2>
+      <p>这个博客的底层逻辑是「学 → 仿 → 写」。AI 在每个环节的位置其实不一样：</p>
+      <ul>
+        <li><strong>学</strong>：让 AI 当老师，把复杂概念讲到你能懂，但一定要追问到「为什么」</li>
+        <li><strong>仿</strong>：让 AI 当陪练，模仿优秀文章的骨架，而不是抄它的句子</li>
+        <li><strong>写</strong>：让 AI 当编辑，别让它当作者</li>
+      </ul>
+      <p>一句话：<strong>AI 帮你走得快，但不能替你走那条路。</strong></p>
+
+      <h2>我的自查清单</h2>
+      <p>每次写完，我会问自己四个问题：</p>
+      <ol>
+        <li>这篇文章里，有没有一句话是只有我才能写出来的？</li>
+        <li>我能不能不看稿，把核心论证讲给朋友听？</li>
+        <li>里面的例子，是真的发生过，还是 AI 编的？</li>
+        <li>如果删掉所有 AI 润色的句子，还剩多少我自己的东西？</li>
+      </ol>
+      <p>如果第一题答不上来，这篇就不发。</p>
+
+      <blockquote>用 AI 写作不可怕，可怕的是写着写着，你再也写不出没有 AI 的自己。</blockquote>
+
+      <p>这也是我给「每周一篇技术笔记」定的规矩：AI 可以用，但每一篇里必须留一块「纯手工」的地方。那块地方，才是这个博客真正属于我的部分。</p>
+
+      <a class="back-link" href="../index.html">← 返回首页</a>
+    </article>
+
+    <footer class="site-footer">
+      <p>© 2026 <a href="https://github.com/Ssnail666" target="_blank" rel="noopener">Ssnail666</a> · 由 GitHub Pages 强力驱动</p>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var btn = document.getElementById('theme-toggle');
+      var saved = localStorage.getItem('theme');
+      if (saved) root.setAttribute('data-theme', saved);
+      btn.addEventListener('click', function () {
+        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-theme', next);
+        localStorage.setItem('theme', next);
+      });
+    })();
+  </script>
+</body>
+</html>
