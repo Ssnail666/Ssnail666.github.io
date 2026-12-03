@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>这个博客是我的 Agent 在维护：一套自动化博客系统是怎么搭的 | Ssnail666</title>
+  <meta name="description" content="你现在读到的博客，每天由一个 Agent 自动取题、写文、更新页面、push 上线。这篇把这套系统的设计思路拆开：状态怎么存、流程怎么设计、哪些留给机器、哪些留给人类。">
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+  <div class="theme-toggle-wrap">
+    <button id="theme-toggle" aria-label="切换深色模式">
+      <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+    </button>
+  </div>
+
+  <main class="container">
+    <article class="article">
+      <p class="article-meta"><time>2026 年 12 月 3 日</time><span class="dot">·</span>笔记<span class="dot">·</span>约 9 分钟</p>
+      <h1>这个博客是我的 Agent 在维护：一套自动化博客系统是怎么搭的</h1>
+
+      <p>先说一个可能让你意外的信息：<strong>你正在读的这篇文章，从选题、成文、排版到 push 上线，是一条自动化流水线跑出来的。</strong>每天定时触发，一个 Agent 醒来，读状态、取题目、写文章、改页面、提交部署，然后睡去。</p>
+      <p>坚持日更博客最难的部分从来不是写，而是「每天」。人会累、会忙、会找借口，但一个定时任务不会。所以我把「每天」这件事交给了系统，把「写什么」的一部分留给了自己。这篇就把这套系统的搭建思路拆开讲讲——作为一个写了十几年代码的人，我是把它<strong>当成一个系统设计问题</strong>来做的。</p>
+
+      <h2>核心设计：Agent 是无状态的，状态在文件里</h2>
+      <p>搭这套系统时我想明白的第一件事是：<strong>Agent 每次被触发都是一次「冷启动」。</strong>它不记得昨天干了什么，就像设备断电重启。做嵌入式的对这一点再熟悉不过——所以别指望运行时记忆，把状态全部落盘。</p>
+      <p>我给这套系统建了一个追踪文件，里面存着四样东西：</p>
+      <ul>
+        <li><strong>已发布文章表</strong>：日期、标题、文件名、分类——防止选题重复</li>
+        <li><strong>灵感记录</strong>：平时想到的点子随手登记，带状态（想法中 / 实践中）</li>
+        <li><strong>选题池</strong>：待写题目排队，取一个移出一个，池子永远不空</li>
+        <li><strong>每日更新规则</strong>：写给 Agent 自己看的操作手册</li>
+      </ul>
+      <p>这本质上是<strong>把「执行器」和「数据库」分离</strong>：执行器可以随时换、随时重启，只要状态文件在，系统就能接着跑。写驱动时我们会把设备状态存进可靠存储而不是依赖 RAM，这里是同一个道理。</p>
+
+      <h2>每天跑的流程：一条带自校验的流水线</h2>
+      <p>每次触发，Agent 按固定流程走一遍：</p>
+      <ol>
+        <li>读追踪文件，确认当前进度和选题池</li>
+        <li>取题成文，放入 <code>posts/</code>，文章日期为当天</li>
+        <li>同步改三处：首页文章列表置顶、灵感页进度条 +1、changelog 加当天记录</li>
+        <li>校验数字一致性：文章数、进度条百分比、changelog 篇数必须对得上</li>
+        <li><code>git add / commit / push</code>，部署到 GitHub Pages</li>
+        <li>访问线上做健康检查，404 就等一会儿再验（Pages 部署有延迟）</li>
+      </ol>
+      <p>第 4 步是我特意加的。<strong>三处数字来自同一个事实，却写在三个文件里——只要有一处忘了改，就是数据不一致。</strong>所以每次改完强制回读校验。这其实就是嵌入式里「写后读校验」（read-back verify）的思路：不能因为「我写进去了」就默认它对了。</p>
+      <p>第 6 步也一样。线上环境不归我控制，部署有延迟，新文章第一分钟常常 404。这不是故障，是<strong>外部系统的固有特性</strong>，流程里就得带上重试窗口。调串口通信时等设备 ready 再发数据，和这是同一件事。</p>
+
+      <h2>几个设计取舍</h2>
+      <ul>
+        <li><strong>选题池而不是每次现场想题</strong>：现场想题容易越写越偏、越写越重复。池子预先备好 8 个题，取一补一，输入稳定输出才稳定</li>
+        <li><strong>允许人工插队</strong>：灵感清单里的想法、某天特别想写的题目，可以直接作为素材喂给 Agent，跳过选题池。流程要有主干，也要留旁路</li>
+        <li><strong>灵感卡与文章联动</strong>：写文章时冒出的新点子，顺手登记成灵感卡。文章是输出，灵感是下一篇文章的输入——让系统自己产生下一轮的原料</li>
+      </ul>
+
+      <h2>什么留给机器，什么留给人</h2>
+      <p>这是整套设计里我认为最重要的决定。<strong>留给机器的</strong>：定时、格式、一致性校验、部署、防重复——所有「纪律型」工作。机器做纪律，比人可靠得多。</p>
+      <p><strong>留给人的</strong>：真实经历、职业判断、哪些事值得写。比如上一篇技能地图、素材里那些工控现场的坑，这些只能来自我自己。Agent 能把「想说的话」高效变成文章，但「有话想说」这件事，还得靠真实的生活和积累。</p>
+      <p>我在《用 AI 当写作搭档，但别让它替你思考》里定过的规矩，在这里同样适用：Agent 负责产能，人负责方向。</p>
+
+      <h2>放回「学 → 仿 → 写」里看</h2>
+      <ul>
+        <li><strong>学</strong>：把自动化运维、看门狗、状态机这些老概念，搬到内容生产的新场景</li>
+        <li><strong>仿</strong>：借鉴 CI/CD 的思路——流水线、幂等步骤、部署后健康检查</li>
+        <li><strong>写</strong>：这篇本身就是流水线的一部分，写到哪一步、改了哪几个文件，流程里都有</li>
+      </ul>
+
+      <blockquote>把「坚持」做成系统，把「思考」留给自己——自动化最好的样子，是让机器替你守纪律，而不是替你做决定。</blockquote>
+
+      <p>下一步想让这套系统更硬一点：给选题池加自动补货，再考虑把每日执行日志沉淀成一个公开的「博客是怎么跑的」页面。做嵌入式的人都知道，<strong>一个系统可靠的前提，是它的运行状态可观测。</strong></p>
+
+      <a class="back-link" href="../index.html">← 返回首页</a>
+    </article>
+
+    <footer class="site-footer">
+      <p>© 2026 <a href="https://github.com/Ssnail666" target="_blank" rel="noopener">Ssnail666</a> · 由 GitHub Pages 强力驱动</p>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var btn = document.getElementById('theme-toggle');
+      var saved = localStorage.getItem('theme');
+      if (saved) root.setAttribute('data-theme', saved);
+      btn.addEventListener('click', function () {
+        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-theme', next);
+        localStorage.setItem('theme', next);
+      });
+    })();
+  </script>
+</body>
+</html>
