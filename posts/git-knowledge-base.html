@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>用 Git 管理个人知识库：让笔记像代码一样可回溯 | Ssnail666</title>
+  <meta name="description" content="上一篇留了个话头：能不能用 git 把日志管理起来。真动手后发现，值得用 git 管的远不止日记——是这几年的技术笔记、踩坑记录和散落各处的灵感。这篇聊聊我怎么把知识库搭成一个可回溯的仓库。">
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+  <div class="theme-toggle-wrap">
+    <button id="theme-toggle" aria-label="切换深色模式">
+      <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4-1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+    </button>
+  </div>
+
+  <main class="container">
+    <article class="article">
+      <p class="article-meta"><time>2026 年 12 月 4 日</time><span class="dot">·</span>笔记<span class="dot">·</span>约 8 分钟</p>
+      <h1>用 Git 管理个人知识库：让笔记像代码一样可回溯</h1>
+
+      <p>上一篇《时间记录与复盘》的结尾，我给自己留了个话头：能不能用 git 把日志文件管理起来，做成一个可回溯的个人流水账。真动手之后发现，日记只是最容易的开始——真正想用 git 管起来的，是这几年的技术笔记、踩坑记录和散落在各个角落的灵感。</p>
+      <p>我是个系统 / 嵌入式工程师，日常在 Linux、Windows、OpenHarmony 之间来回切，手里同时开着好几个项目。<strong>笔记这东西，最大的敌人从来不是「记得不够多」，而是「记完了找不回、找回了不知道改过什么」</strong>。git 恰好是把这两件事都解决了的老朋友。</p>
+
+      <h2>为什么最后选了 git</h2>
+      <p>我试过不少笔记软件：带双向链接的、带漂亮 dashboards 的、云端同步的。它们都不差，但都有个共同点——<strong>数据被锁在别人的格式和服务器里</strong>。这正是我搭这个博客时选择「零依赖」的原因，思路是一脉相承的：能用纯文本 + 通用工具解决的问题，就别引入一个私有生态。</p>
+      <p>把知识库放进 git 仓库，有几个对我特别有吸引力的地方：</p>
+      <ul>
+        <li><strong>版本即时间线</strong>：每条笔记改过什么、什么时候改的，一目了然。改错了随时回滚，不怕手滑删掉一段珍贵的排错记录</li>
+        <li><strong>纯文本、离线可用</strong>：断网照样写，编辑器随便挑，十年后 git 和 markdown 大概率还在</li>
+        <li><strong>和代码共用一套肌肉记忆</strong>：commit、diff、log、branch，这些命令我每天都在敲，用来管笔记几乎没有学习成本</li>
+        <li><strong>可检索、可统计</strong>：一行 git log 就能回答「我这个月到底沉淀了什么」，这是任何图形界面都给不了的确定性</li>
+      </ul>
+
+      <h2>我的目录结构：按项目，不按工具</h2>
+      <p>踩过的第一个坑，是早期按「工具」分类——notes、todos、snippets 一堆文件夹，结果找一个 USB 排错的记录要在几个目录间反复横跳。后来我改成<strong>按项目和主题组织</strong>，谁产生的内容归谁：</p>
+      <pre><code>knowledge/
+├── README.md              # 总索引，链接到各处
+├── projects/
+│   ├── ohwatch/           # 每个项目一个目录
+│   ├── speedbotbox/
+│   └── tms/
+├── pitfall/               # 踩坑库，一坑一文件
+│   ├── usb-enum-power-seq.md
+│   └── modbus-timeout.md
+├── ideas/                 # 灵感池，对应博客的灵感页
+├── weekly/                # 时间日志与周报
+└── cheatsheet/            # 命令速查、常用配置</code></pre>
+      <p>关键原则就一条：<strong>一条笔记只待在一个地方</strong>。跨项目的共性经验抽到 pitfall 或 cheatsheet，项目专属的过程留在 projects 下。这样找东西时不用猜「它可能在哪个文件夹」。</p>
+
+      <h2>commit message 就是索引</h2>
+      <p>git 管知识库最容易浪费掉的，就是 commit message。如果只是写「update」「改了点东西」，那版本历史等于没有。我把代码仓库里的习惯搬了过来，统一成「范围: 动作」的格式：</p>
+      <pre><code>git commit -m "pitfall: 记录 USB 枚举偶发失败的电源时序排查"
+git commit -m "ohwatch: 补充 L1 分支烧录步骤"
+git commit -m "weekly: 补 12-03 时间日志"</code></pre>
+      <p>这样一提交，历史本身就是一份可搜索的目录。想找所有和 USB 有关的记录，或者看某个主题这个月的演进，几条命令就够：</p>
+      <pre><code>git log --oneline --grep='USB'          # 按关键词搜提交
+git log --since='2026-12-01' -- pitfall/ # 看某目录近期改动
+git log -p --follow -- pitfall/usb-enum-power-seq.md  # 看单篇的完整修改史</code></pre>
+      <p>最后这条 <code>--follow</code> 特别实用：哪怕文件改过名，它也能把整条修改链追出来。<strong>对一个经常要回溯「当初为什么这么改」的工程师来说，这比任何笔记软件的搜索框都靠谱</strong>。</p>
+
+      <h2>从时间日志到知识库，本来就是一条线</h2>
+      <p>回到上一篇埋的那个伏笔。我那套四行纯文本时间日志，每天一个 commit 之后，<code>git log</code> 天然就是周报的原料：不用额外工具，按周过滤一下提交，就能看出时间花在了哪些项目上。</p>
+      <p>更妙的是它和「学 → 仿 → 写」能对上。一次排查的笔记，先是<strong>学</strong>（记下事实和结论），写着写着发现是某个经典问题的变体，于是<strong>仿</strong>（套用以前的解法），最后整理成一篇博客或者一段可复用脚本，就是<strong>写</strong>。<strong>git 的历史把这条链完整留了下来</strong>——你能看到一条经验是怎么从现场的一次救火，慢慢长成一篇文章的。</p>
+
+      <h2>三个真实的坑</h2>
+      <p>用了一段时间，交过的学费也一并记下：</p>
+      <ul>
+        <li><strong>提交粒度太碎</strong>。早期改一个标点也提交，log 全是噪音。后来定下规矩：一个主题或半天的工作攒成一次提交， message 里说清「改了什么、为什么」</li>
+        <li><strong>往仓库里塞二进制</strong>。截图、PDF 手册丢进去，仓库很快膨胀，git 又不擅长 diff 这些。现在图片一律走外链或图床，文档尽量转成 markdown，仓库里只留纯文本</li>
+        <li><strong>把敏感信息写进去</strong>。工控现场的设备 IP、客户名、网络拓扑，这些绝不能进私人仓库。我用 <code>.gitignore</code> 排除敏感目录，提交前习惯性 <code>git diff --cached</code> 过一遍——这个动作救过我好几次</li>
+      </ul>
+
+      <h2>放回「学 → 仿 → 写」里看</h2>
+      <p>把知识库搬进 git，本身也很符合这个闭环：</p>
+      <ul>
+        <li><strong>学</strong>：意识到 git 不只是代码工具，更是一套通用的「变更记录」思维</li>
+        <li><strong>仿</strong>：把代码仓库的目录分层、commit 规范、log 检索整套搬到笔记上</li>
+        <li><strong>写</strong>：把它写成这篇，也让那个一直躺着的 timelog 小工具变得更具体了——它该读的就是这个仓库里的 weekly 目录</li>
+      </ul>
+      <p>有意思的是，用 git 管知识库和写博客其实是同一件事的两面：<strong>写作是把模糊的想法变清晰，git 是把模糊的「改过什么」变可查</strong>。两者都在对抗同一种遗忘。</p>
+
+      <blockquote>笔记的价值不在于记下的那一刻，而在于你需要时找得到、看得懂、信得过。git 不能替你思考，但能替你记住每一次思考的来路。</blockquote>
+
+      <p>下一步打算把这个仓库真正用起来：先给 weekly 目录配一个 timelog 小工具，一条命令记一条、一条命令出周报，把这篇里的方法论落到代码上。到时候再写篇复盘，看看从「想法」到「真家伙」中间又隔着多少坑。</p>
+
+      <a class="back-link" href="../index.html">← 返回首页</a>
+    </article>
+
+    <footer class="site-footer">
+      <p>© 2026 <a href="https://github.com/Ssnail666" target="_blank" rel="noopener">Ssnail666</a> · 由 GitHub Pages 强力驱动</p>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var btn = document.getElementById('theme-toggle');
+      var saved = localStorage.getItem('theme');
+      if (saved) root.setAttribute('data-theme', saved);
+      btn.addEventListener('click', function () {
+        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-theme', next);
+        localStorage.setItem('theme', next);
+      });
+    })();
+  </script>
+</body>
+</html>
