@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>为什么我坚持写技术日记：让零散的经验长出脉络 | Ssnail666</title>
+  <meta name="description" content="技术日记不是流水账，也不是每天强迫自己写一篇长文。聊聊如何用最小记录单位保存现象、判断与线索，再通过每周回顾让零散经验慢慢长成文章。">
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+  <div class="theme-toggle-wrap">
+    <button id="theme-toggle" aria-label="切换深色模式">
+      <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 0 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+    </button>
+  </div>
+
+  <main class="container">
+    <article class="article">
+      <p class="article-meta"><time>2026 年 12 月 7 日</time><span class="dot">·</span>随想<span class="dot">·</span>约 7 分钟</p>
+      <h1>为什么我坚持写技术日记：让零散的经验长出脉络</h1>
+
+      <p>做技术越久，越容易遇到一种情况：问题昨天刚解决，今天还能把排查过程讲清楚；过两周再碰到类似的，只记得「当时好像改了个参数」，却想不起为什么改、依据是什么。</p>
+      <p>经验不等于经历过。经历过的事情如果没有留下可检索、可回看的痕迹，最后往往只剩下一种模糊的熟悉感。<strong>我写技术日记，首先不是为了给别人看，而是为了下次遇到问题时，能少依赖记忆。</strong></p>
+
+      <h2>日记不是流水账，而是留下判断的依据</h2>
+      <p>刚开始我也把日记写成流水账：今天看了什么文档、改了哪几行代码、开了什么会。记是记了，回看时却很难复用，因为里面只有动作，没有因果。</p>
+      <p>后来我把每次记录压缩成三个问题：</p>
+      <ul>
+        <li><strong>发生了什么？</strong>只写关键现象，最好有日志、数值或报错原文。</li>
+        <li><strong>我怎么判断？</strong>记录当时的假设，以及支持或否定它的证据。</li>
+        <li><strong>留下什么？</strong>结论、验证方法和还没解决的疑问。</li>
+      </ul>
+      <p>一篇有效的技术日记，不一定要长，但要能回答「当时为什么这么做」。这跟写代码注释一样：代码记录了做法，日记负责保存做法背后的理由。</p>
+
+      <h2>把记录单位缩小，才能长期坚持</h2>
+      <p>如果每天要求自己写一篇完整文章，技术日记很容易变成负担。我的做法是允许自己只记几行，甚至只有一个问题和一条命令。</p>
+      <pre><code>2026-12-07 / 串口日志
+现象：设备重启后，上位机偶尔收不到完整启动日志。
+假设：不是串口丢数据，而是终端只保留了最后若干行。
+验证：增加固定起始标记，持续写入文件后再检查。
+结论：日志输出正常，问题在观察窗口。
+待办：把起始标记写进调试脚本。</code></pre>
+      <p>这种记录不完美，却足够成为线索。过几天补一条验证结果，它就开始有价值；过几周再回头看，几个相关条目可能就能串成一篇完整的踩坑文章。</p>
+
+      <h2>真正让经验生长的，是每周回看</h2>
+      <p>只记不看，日记很容易变成电子仓库。我给自己加了一个很轻的节奏：每周固定半小时，只做三件事。</p>
+      <ol>
+        <li><strong>找重复</strong>：这周有没有两个问题指向同一个根因？</li>
+        <li><strong>补结论</strong>：把「待验证」改成结论，或者明确写下仍然不知道什么。</li>
+        <li><strong>选一个可写的题目</strong>：不急着写全文，只列三个小标题。</li>
+      </ol>
+      <p>这一步把「记录」和「输出」连接起来。文章不是凭空想出来的，而是从一段已经积累起来的经验里长出来的。写的时候也不再从空白页开始，而是在整理自己真正经历过的东西。</p>
+
+      <h2>技术日记也保护注意力</h2>
+      <p>多项目并行时，脑子里很容易同时挂着好几条线。有些事情不大，但一直占着位置；有些线索当时觉得没必要记，回头却最重要。</p>
+      <p>把待验证的假设、临时命令、可疑参数写进一个固定的地方，相当于给大脑一个明确的外部存储。<strong>我不需要一直想着它，因为我知道去哪里找。</strong>这和把重复劳动交给脚本是一个道理：能外置的，就不要一直靠人脑扛着。</p>
+
+      <h2>记录本身，也是「学 → 仿 → 写」的一部分</h2>
+      <ul>
+        <li><strong>学</strong>：遇到新知识时，顺手写下自己的理解，而不是只收藏链接。</li>
+        <li><strong>仿</strong>：照着成熟文档或别人的排查步骤实践，并记下哪里适合自己、哪里需要调整。</li>
+        <li><strong>写</strong>：把多条零散记录整理成有因果、有边界的文章，再反哺下一次学习。</li>
+      </ul>
+      <p>对我来说，坚持写技术日记不是证明自己每天都很努力，而是让努力留下痕迹。哪怕一天只前进一小步，只要记录得足够诚实，回头看时就能看见方向。</p>
+
+      <blockquote>好的技术日记不是把一天重复一遍，而是把今天学到的东西，留给明天的自己。</blockquote>
+
+      <p>下一篇想聊聊「零依赖项目的好处与边界」：不引入工具能解决哪些问题，又会在什么时候变成新的负担。</p>
+
+      <a class="back-link" href="../index.html">← 返回首页</a>
+    </article>
+
+    <footer class="site-footer">
+      <p>© 2026 <a href="https://github.com/Ssnail666" target="_blank" rel="noopener">Ssnail666</a> · 由 GitHub Pages 强力驱动</p>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var btn = document.getElementById('theme-toggle');
+      var saved = localStorage.getItem('theme');
+      if (saved) root.setAttribute('data-theme', saved);
+      btn.addEventListener('click', function () {
+        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-theme', next);
+        localStorage.setItem('theme', next);
+      });
+    })();
+  </script>
+</body>
+</html>
