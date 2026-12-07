@@ -205,6 +205,23 @@ html:not([data-theme="dark"]) .icon-moon { display: none; }
   color: var(--text-muted);
   margin-bottom: 16px;
 }
+.article table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  margin-bottom: 18px;
+}
+.article th, .article td {
+  border: 1px solid var(--border);
+  padding: 8px 12px;
+  text-align: left;
+}
+.article th {
+  background: var(--surface);
+  font-weight: 600;
+}
+.article td:nth-child(2) { color: var(--text-muted); }
+.article td:nth-child(3) { color: var(--accent); font-weight: 600; }
 .back-link {
   display: inline-block;
   margin-top: 40px;
