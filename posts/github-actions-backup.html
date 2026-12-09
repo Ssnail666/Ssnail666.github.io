@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>我如何用 GitHub Actions 自动备份重要文件 | Ssnail666</title>
+  <meta name="description" content="手工备份迟早会忘，自动备份才是真的备份。聊聊我为什么用 GitHub Actions 做定时备份、一个最小可用的 workflow、cron 的时区与暂停坑，以及为什么恢复演练比备份本身更重要。">
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+  <div class="theme-toggle-wrap">
+    <button id="theme-toggle" aria-label="切换深色模式">
+      <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+    </button>
+  </div>
+
+  <main class="container">
+    <article class="article">
+      <p class="article-meta"><time>2026 年 12 月 9 日</time><span class="dot">·</span>工具<span class="dot">·</span>约 8 分钟</p>
+      <h1>我如何用 GitHub Actions 自动备份重要文件</h1>
+
+      <p>上一篇聊完「零依赖」时，我在结尾埋了个对照：这个博客坚持自己写、不依赖外部服务，但有些事恰恰相反——重要文件的备份，与其自己扛，不如交给一个可信的自动化服务。这篇就接着讲我最近落地的一套备份方案：用 GitHub Actions 定时把重要文件同步到私有仓库。它不花哨，却解决了一个很实在的问题：<strong>我不用再记得去备份。</strong></p>
+
+      <h2>为什么备份必须自动化</h2>
+      <p>做嵌入式的人对「丢数据」的恐惧是刻进骨子里的。我经历过一次现场调试，板子跑了一整天的日志只存在临时目录里，重启后全没了，只能重新复现。从那以后我就给自己定规矩：凡是「重新生成代价很高」的东西，都得有两份。</p>
+      <p>但我很快发现，手工备份靠不住。计划是「每周日备份一次」，实际上第一周就忘了，第二周想起来时已经过了十天。后来我明白了：<strong>靠意志力维持的备份，等于没有备份。</strong>真正可靠的备份不是某一次动作，而是一种持续的状态——它得自己发生，不需要我记着。</p>
+
+      <h2>我到底要备份什么</h2>
+      <p>先把边界划清楚，不是所有东西都值得进备份仓库。我分了三类：</p>
+      <ul>
+        <li><strong>一定备份</strong>：dotfiles（shell、tmux、fzf 配置）、技术笔记和 markdown 草稿、自己写的零依赖小脚本、工控现场用到的设备配置片段（已脱敏）。</li>
+        <li><strong>加密后备份</strong>：带有凭据或内网信息的配置文件，先加密再进仓库，绝不明文提交。</li>
+        <li><strong>不备份</strong>：编译产物、依赖包、视频和大体积二进制。这些东西要么能重新生成，要么不适合塞进 git——git 存大文件会越滚越大，最后拖垮整个仓库。</li>
+      </ul>
+      <p>一句话原则：<strong>备份「难以重建」的，跳过「随时可生成」的。</strong></p>
+
+      <h2>为什么选 GitHub Actions</h2>
+      <p>市面上专门的备份工具很多，我也试过。最后回到 GitHub Actions，是因为它刚好满足我这几个要求：</p>
+      <ul>
+        <li><strong>免费额度够用</strong>：公开仓库的 Actions 免费不限量；私有仓库在 Free 计划下每月有 2000 分钟额度，而一次备份任务通常只跑一两分钟，一天一次，一个月也就几十到一百分钟，绰绰有余。</li>
+        <li><strong>自带 cron 和跨平台 runner</strong>：不用自己维护一台常开的机器，也不用担心它哪天断电。</li>
+        <li><strong>git 本身就是增量与历史</strong>：每次备份是一次 commit，天然带版本、带时间戳、带 diff，想回到上周的版本就是一次 checkout。</li>
+      </ul>
+      <p>它的边界也要说清楚：仓库有容量和单文件大小限制，不适合当网盘；而且它跑在别人的机器上，<strong>敏感数据必须先加密</strong>。把它当成「配置和文本的版本化备份」，而不是「什么都往里塞」，它就很称手。</p>
+
+      <h2>一个最小可用的 workflow</h2>
+      <p>核心就一个文件：<code>.github/workflows/backup.yml</code>。它的职责很单纯——定时触发、拉取数据、提交到私有备份仓库。下面是我用的骨架（真实使用时把数据源换成自己的）：</p>
+<pre><code>name: nightly-backup
+
+on:
+  schedule:
+    - cron: '0 18 * * *'   # UTC 18:00 = 北京时间次日 02:00
+  workflow_dispatch:        # 支持手动触发，方便随时验证
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout backup store
+        uses: actions/checkout@v4
+        with:
+          repository: your-name/backup-store
+          token: ${{ secrets.BACKUP_TOKEN }}
+          path: backup-store
+
+      - name: Pull latest data
+        run: |
+          mkdir -p backup-store/snapshots
+          # 示例：把源目录打包成带日期的快照
+          tar czf backup-store/snapshots/config-$(date +%F).tar.gz ./config
+
+      - name: Commit and push
+        run: |
+          cd backup-store
+          git config user.name  "backup-bot"
+          git config user.email "backup-bot@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "backup: $(date -u +%FT%TZ)"
+          git push</code></pre>
+      <p>几个细节值得说明。用 <code>concurrency</code> 保证同一时间只跑一个备份，避免两次任务互相踩。用 <code>git diff --cached --quiet ||</code> 这个惯用法，是为了在没有变化时不产生空提交——空提交会让提交历史变成噪音。<code>permissions: contents: write</code> 是给推送仓库的最小权限，别图省事开一大堆。</p>
+      <p>如果你要备份的数据在另一台机器或对象存储上，把「Pull latest data」那一步换成对应的 <code>rsync</code>、<code>rclone</code> 或 <code>ssh</code> 命令即可，凭据同样走 <code>secrets</code>。</p>
+
+      <h2>cron 的三个坑</h2>
+      <p>workflow 跑起来不难，难的是让它按你预期的时间、稳定地跑。我踩了三个坑：</p>
+      <ol>
+        <li><strong>时区是 UTC，不是本地时间。</strong>GitHub 的 cron 一律按 UTC 解释。北京时间凌晨 2 点对应 UTC 前一天 18 点，所以写 <code>0 18 * * *</code>。我第一次忘了换算，结果备份在下午跑，正好赶上我改文件，抓了个半成品。</li>
+        <li><strong>定期任务可能被自动暂停。</strong>公开仓库如果连续约 60 天没有活动，GitHub 会自动停用它的 scheduled workflow，需要手动去 Actions 页面重新启用。备份仓库我一般设成私有，并且让每次备份都产生真实提交，这样既有活动记录，也避免被当成僵尸任务。</li>
+        <li><strong>只在默认分支上生效，单次任务最长 6 小时。</strong>schedule 只认默认分支上的 workflow 文件；如果你在特性分支上改了半天 cron 却没反应，先检查它是不是默认分支。备份这种轻任务 6 小时绰绰有余，但要知道这个上限存在。</li>
+      </ol>
+
+      <h2>安全：宁可麻烦，也别裸奔</h2>
+      <p>把文件自动推到云端，最怕的就是「一手滑把密钥传上去了」。我给自己立了三条硬规矩：</p>
+      <ul>
+        <li><strong>凭据只放 secrets，永不出现在 yaml 里。</strong>token、SSH 私钥、加密口令都通过仓库的 Secrets 注入，日志里也要避免 <code>echo</code> 出来。</li>
+        <li><strong>备份仓库一律私有。</strong>哪怕内容看起来「不敏感」，配置片段里也常常藏着内网地址、账号命名规律这类线索。</li>
+        <li><strong>敏感内容先加密再提交。</strong>用 <code>age</code> 或 <code>gpg</code> 加密成密文再进仓库，私钥只存在自己手里。这样即使仓库意外泄露，对方拿到的也只是一堆密文。</li>
+      </ul>
+      <p>这跟写嵌入式固件时的思路一样：默认假设「边界之外不可信」，而不是「应该没人会看」。</p>
+
+      <h2>备份不是目的，恢复才是</h2>
+      <p>这是我最想强调的一点。很多人备份做完就安心了，直到真出事才发现：备份文件损坏、路径不对、加密口令忘了——备份很完整，就是恢复不了。</p>
+      <p>所以我给备份配了一条同样重要的规矩：<strong>定期做一次恢复演练。</strong>每隔一段时间，我会真的从备份仓库里挑一个快照，解压、解密、放回临时目录，确认它能用。演练不需要复杂，关键是走通「从备份到可用」的完整链路，并把步骤写下来。真出事的那天，你不会想现场研究怎么恢复。</p>
+      <blockquote>备份的意义不在于「我存了一份」，而在于「我真的能拿回来」。没有验证过的备份，只是一份自我安慰。</blockquote>
+
+      <h2>我的备份策略一览</h2>
+      <p>把上面的取舍收成一张表，方便以后回看：</p>
+      <table>
+        <thead>
+          <tr><th>数据类型</th><th>是否进仓库</th><th>方式</th><th>频率</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>dotfiles / 小脚本</td><td>是</td><td>明文 commit</td><td>每天</td></tr>
+          <tr><td>技术笔记 / 草稿</td><td>是</td><td>明文 commit</td><td>每天</td></tr>
+          <tr><td>含凭据的配置</td><td>是</td><td>age / gpg 加密</td><td>每天</td></tr>
+          <tr><td>编译产物 / 依赖</td><td>否</td><td>随时可重建</td><td>—</td></tr>
+          <tr><td>视频 / 大二进制</td><td>否</td><td>对象存储或移动硬盘</td><td>按需</td></tr>
+        </tbody>
+      </table>
+
+      <h2>它和「零依赖」矛盾吗</h2>
+      <p>不矛盾，反而是同一个判断框架的两面。上一篇我说零依赖适合「小而久」的东西，不适合把安全和长期维护揽在自己身上——备份恰好属于后者：它涉及凭据、涉及持续运行、涉及出错兜底，这些交给一个成熟平台比我自己维护一台机器更稳。</p>
+      <p>判断标准始终是那句：<strong>这块是不是我的核心，我愿不愿意为它长期负责？</strong>博客的渲染是我的核心，所以自己写；备份的可靠性不是我的核心竞争力，所以借力。两种选择，同一种理性。</p>
+
+      <p>下一篇换个方向，回到本地终端：聊聊「我用 fzf 改造命令行工作流的三个场景」——从历史命令、文件跳转到分支切换，看看一个模糊搜索工具怎么把日常操作缩短成几次按键。</p>
+
+      <a class="back-link" href="../index.html">← 返回首页</a>
+    </article>
+
+    <footer class="site-footer">
+      <p>© 2026 <a href="https://github.com/Ssnail666" target="_blank" rel="noopener">Ssnail666</a> · 由 GitHub Pages 强力驱动</p>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var btn = document.getElementById('theme-toggle');
+      var saved = localStorage.getItem('theme');
+      if (saved) root.setAttribute('data-theme', saved);
+      btn.addEventListener('click', function () {
+        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-theme', next);
+        localStorage.setItem('theme', next);
+      });
+    })();
+  </script>
+</body>
+</html>
