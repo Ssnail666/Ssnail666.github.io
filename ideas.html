@@ -28,6 +28,18 @@
       <!-- 新想法复制下面整个 <div class="idea-card"> 块，放在最上面 -->
       <div class="idea-card">
         <div class="idea-head">
+          <span class="idea-title">给设备写一个只读的 MCP Server</span>
+          <span class="status status-idea">想法中</span>
+        </div>
+        <p>写 MCP 入门时想到的：先把一块开发板的串口日志、Modbus 寄存器状态做成只读 resource，用 stdio 跑在边缘网关上，让 Agent 只查不改。等评估稳了，再单独开一个需要人工确认的写入工具，把「读」和「写」从部署上就隔离开。</p>
+        <div class="idea-foot">
+          <span class="idea-date">记录于 2026 年 12 月 11 日</span>
+          <div class="tags"><span class="tag">MCP</span><span class="tag">嵌入式</span><span class="tag">安全</span></div>
+        </div>
+      </div>
+
+      <div class="idea-card">
+        <div class="idea-head">
           <span class="idea-title">给最小 Agent 加一套可回放的评估集</span>
           <span class="status status-idea">想法中</span>
         </div>
@@ -229,10 +241,11 @@
           <span class="status status-wip">进行中</span>
         </div>
         <div class="progress">
-          <div class="progress-bar" style="width: 31%;"></div>
+          <div class="progress-bar" style="width: 32%;"></div>
         </div>
-        <p class="progress-label">目标：52 篇 / 已完成：16 篇</p>
+        <p class="progress-label">目标：52 篇 / 已完成：17 篇</p>
         <ul class="changelog">
+          <li><strong>2026-12-11</strong> — 发布第 17 篇文章《MCP 协议入门：让 AI Agent 安全连接工具与数据》</li>
           <li><strong>2026-12-10</strong> — 发布第 16 篇文章《从零实现一个最小 AI Agent：工具调用、状态机与停止条件》</li>
           <li><strong>2026-12-10</strong> — 发布第 15 篇文章《我用 fzf 改造命令行工作流的三个场景》</li>
           <li><strong>2026-12-09</strong> — 发布第 14 篇文章《我如何用 GitHub Actions 自动备份重要文件》</li>
