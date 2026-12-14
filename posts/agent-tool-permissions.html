@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Agent 的工具权限分级：只读、需确认、自动执行三档怎么划 | Ssnail666</title>
+  <meta name="description" content="前三篇反复说的「读写边界」，落到代码里到底怎么划？聊聊 Agent 工具权限的三档分级：只读、需确认、自动执行，各自的判定标准、参数级约束、确认卡片与护栏设计，以及工控与嵌入式现场多出来的那几条教训。">
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+  <div class="theme-toggle-wrap">
+    <button id="theme-toggle" aria-label="切换深色模式">
+      <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l-1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l-1.4-1.4"/></svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M21 12.8A12 12 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+    </button>
+  </div>
+
+  <main class="container">
+    <article class="article">
+      <p class="article-meta"><time>2026 年 12 月 14 日</time><span class="dot">·</span>笔记<span class="dot">·</span>约 10 分钟</p>
+      <h1>Agent 的工具权限分级：只读、需确认、自动执行三档怎么划</h1>
+
+      <p>写前三篇 Agent 系列时，「读写边界」这四个字反复出现：最小 Agent 里给工具分只读和写入，MCP 入门里把设备状态做成只读资源，设备日志分析里坚持「日志是数据不是指令」。每次都说「要把边界说清楚」，但一直没正面回答一个问题——<strong>边界到底怎么落到代码里？</strong></p>
+
+      <p>这篇把它展开：给 Agent 的工具权限划出三档——只读、需确认、自动执行，说清楚每一档划在哪、由什么决定、怎么实现。这也是上一篇结尾预告的那篇。</p>
+
+      <h2>从一个「重启一下怎么了」的故事说起</h2>
+      <p>给一条产线做设备运维助手时，Agent 最初只挂了几个只读工具：读串口日志、查 Modbus 寄存器、看采集服务状态。跑了一个月挺稳，有人提议顺手加个 <code>restart_service</code>，理由是「采集卡住时重启一下就好，省得半夜叫人」。</p>
+      <p>加完第二周出事了：Agent 在排查数据延迟时自己推理出「服务可能僵死」，连续调用重启，把正在跑夜间标定的采集服务打断了。模型其实没犯什么错——它只是按我们给的权限做了合理的事。问题出在权限上：我们把一个<strong>有副作用、发生在错误时间窗、又不可轻易重来</strong>的动作，和读日志一样放进了自动调用。</p>
+      <p>从那以后我意识到：<strong>工具权限不是一张静态白名单，而是一份运行时策略。</strong>同一个工具、不同参数、不同时间，风险可能完全不一样。</p>
+
+      <h2>三档权限，先把定义说清楚</h2>
+      <p>我现在的分法很直白，但每一档的判定标准会写死：</p>
+      <table>
+        <thead>
+          <tr><th>档位</th><th>默认行为</th><th>判定标准</th><th>嵌入式 / 工控例子</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>只读</td><td>自动放行（仍需脱敏、限流）</td><td>不改变被观测对象的持久状态</td><td>读保持寄存器、拉串口日志、查固件版本与服务状态</td></tr>
+          <tr><td>需确认</td><td>每次执行前人工确认</td><td>有副作用，影响现场、生产，或不可轻易重来</td><td>写设定值寄存器、切继电器、改波特率、重启采集服务、下发标定</td></tr>
+          <tr><td>自动执行</td><td>护栏内自动放行</td><td>副作用受控、可逆或幂等、可自动校验，并且通过评估晋升</td><td>刷新本地缓存、重建日志索引、幂等重试只读采集任务</td></tr>
+        </tbody>
+      </table>
+      <p>很容易把三档误读成「从低到高三个白名单等级」。更准确的理解是：<strong>只读是默认自由，需确认是人工闸门，自动执行是受控预授权。</strong>最后一档不是胆子大，恰恰相反，它要求最严的护栏和评估——只是把人的确认从每次点击，变成了事前的策略约定。</p>
+
+      <h2>同一个工具，不同参数不是一回事</h2>
+      <p>只按工具名分档一定会出问题。同一个 <code>modbus.write_single</code>，写 <code>0x0001</code> 只是改一个设定值，写 <code>0x0006</code> 可能就把设备地址或通信参数改了，写看门狗寄存器甚至会让设备直接复位。还有些工具名字带 <code>read</code>，读一次却会消费 FIFO、清掉中断标志——按语义它是写，不是读。</p>
+      <p>所以权限要落到<strong>工具 + 参数 + 上下文</strong>三个维度，用一份独立于工具实现的策略描述：</p>
+      <pre><code># policy.yaml —— 权限策略与工具实现分离，未登记的默认拒绝
+tools:
+  modbus.read_holding:
+    tier: read
+    rate_limit: 20/min
+    redact: [serial, ip]
+
+  modbus.write_single:
+    tier: confirm
+    constraints:
+      addr_whitelist: [0x0001, 0x0002]     # 只允许设定值寄存器
+      value_range: [0, 1000]
+    require: { reason: true, diff: true, rollback: true }
+    deny_windows: ["02:00-04:00"]          # 夜间标定时段禁止写入
+
+  service.restart:
+    tier: confirm
+    constraints:
+      unit_whitelist: ["data-collector", "log-shipper"]
+    cooldown: 5m
+
+  telemetry.flush_cache:
+    tier: auto
+    postcheck: "curl -sf http://127.0.0.1:8080/healthz"
+    rollback: "systemctl restart data-collector"</code></pre>
+      <p>几条原则：<strong>默认拒绝</strong>，没登记的工具有多远离多远；<strong>新工具先进需确认</strong>，跑够样本、评估通过才谈晋升；<strong>约束优先于档位</strong>，哪怕档位是自动执行，参数超出白名单照样拒绝。</p>
+
+      <h2>划档的四个问题</h2>
+      <p>拿不准一个工具该放哪一档时，我按顺序问四个问题，前一个没答案就不往下走：</p>
+      <ol>
+        <li><strong>会不会改变状态？</strong>不改变，并且确认过没有「语义写入」（清标志、消费队列），进只读；会改变，继续。</li>
+        <li><strong>出了错能不能低成本撤回或重来？</strong>不能、不确定、或者重来代价高，进需确认；能幂等重试、有明确补偿手段，继续。</li>
+        <li><strong>影响面能不能被硬约束限定在单点，且能自动校验结果？</strong>能，才有资格评估进自动执行；不能，退回需确认。</li>
+        <li><strong>是否触碰人身、设备、生产安全或合规红线？</strong>是，一票否决：只能需确认甚至直接禁止，而且不参与任何晋升。</li>
+      </ol>
+      <p>一句话记：<strong>风险 ≈ 影响面 × 不可逆性 × 不确定性。</strong>三项里任一项拿不准，就往上收一档——收起权限的成本，永远比事故小。</p>
+
+      <h2>需确认这一档：让人做出有信息量的决定</h2>
+      <p>很多系统的「确认」形同虚设：弹窗写着「确认调用 write_modbus 吗？」，人只能闭眼点同意。这种确认不但没防住风险，还会训练出确认疲劳，等真正危险的操作来临时，人已经条件反射点了「是」。</p>
+      <p>有效的确认卡片必须回答五个问题：<strong>做什么、对谁做、从什么变成什么、失败怎么办、多久内有效。</strong>我通常要求 Agent 在执行前生成结构化请求，交给确认层展示：</p>
+      <pre><code>{
+  "tool": "modbus.write_single",
+  "target": "plc-line2 / 192.168.10.21",
+  "change": { "register": "0x0001", "from": 320, "to": 350 },
+  "reason": "当前设定值低于标定建议区间",
+  "consequence": "线速度设定上调 9.4%，立即生效",
+  "rollback": "写回 320（已记录原值）",
+  "expires_in": "120s",
+  "args_hash": "9b2f..."
+}</code></pre>
+      <p>执行层要做三件事：<strong>确认令牌一次性、带过期时间</strong>；<strong>令牌绑定参数哈希</strong>，防止确认的是 A、执行的是 B（经典 TOCTOU）；<strong>无确认即拒绝</strong>，超时不会自动同意，而是回退到只读或安全态。</p>
+      <p>至于确认疲劳，解法不是加一个「永远允许」了事——写操作不该有永久通行证。可以给「本次会话内允许」并配次数上限，同时对高频、同质、低风险的动作走评估晋升，把它挪到自动执行档去。人只该为真正需要判断的事停下来。</p>
+
+      <h2>自动执行这一档：靠护栏，不靠信任</h2>
+      <p>能进自动执行档的动作，必须同时满足：可逆或有补偿、幂等、影响面限定在单点、有前后置校验、有速率限制和熔断、全程审计。少一条都退回需确认。实际落地我会配齐这几层护栏：</p>
+      <ul>
+        <li><strong>预演先行</strong>：先出 dry-run 计划或 diff，确认没有越界参数再真正执行。</li>
+        <li><strong>参数级约束</strong>：白名单、范围、目标设备绑定，写死在上面的策略里。</li>
+        <li><strong>时间窗与互锁</strong>：生产模式、标定时段、告警或急停状态下一律禁止自动写。</li>
+        <li><strong>后置校验与回滚</strong>：执行完立刻跑健康检查，不通过自动补偿，比如写回原值或重启回原状态。</li>
+        <li><strong>限流与熔断</strong>：失败率、重试次数超阈值自动降级到只读，并通知人。</li>
+        <li><strong>审计与开关</strong>：每次调用记录谁、在什么策略版本下、传了什么、结果如何；留一个全局急停开关。</li>
+      </ul>
+      <p>晋升也要走台阶：先影子模式（只出计划不执行）→ 在需确认档观察一批真实调用 → 小范围自动 → 逐步扩大。<strong>降级要自动，晋升要人工。</strong></p>
+      <p>核心执行逻辑其实很短，就是把策略检查放在工具调用前面，用一层闸门兜住所有出口：</p>
+      <pre><code>def execute(tool, args, ctx):
+    rule = policy.get(tool)
+    if rule is None:
+        return denied("未登记的工具")          # 默认拒绝
+    if not match_constraints(rule, args, ctx):
+        return denied("参数超出策略约束")
+
+    if rule.tier == "read":
+        return tool.run(args)
+
+    if rule.tier == "confirm":
+        ticket = request_confirm(tool, args, ctx)   # 展示 change/consequence/rollback
+        if not ticket or ticket.expired:
+            return denied("未确认或确认已过期")
+        if ticket.args_hash != hash_args(args):
+            return denied("参数在确认后被修改")
+        return tool.run(args)
+
+    if rule.tier == "auto":
+        if not rule.precheck(args, ctx):
+            return denied("前置校验未通过")
+        result = tool.run(args)
+        audit(tool, args, ctx, result, policy_version=rule.version)
+        if not rule.postcheck(result, ctx):
+            rule.rollback(args, ctx)
+            return rolled_back(result)
+        return result</code></pre>
+      <p>这段伪代码里最值得强调的是：<strong>权限判断发生在执行层，不依赖提示词。</strong>在系统提示里写一百遍「不要做危险操作」，也比不上执行前那一行 <code>if rule is None: return denied</code>。提示词是建议，闸门才是强制。</p>
+
+      <h2>现场场景多出来的几条教训</h2>
+      <p>把上面这套搬到嵌入式与工控现场，还有几条是纯软件场景体会不到的：</p>
+      <ul>
+        <li><strong>只读也可能有代价。</strong>读 FIFO 会消费数据，读某些状态寄存器会清标志，高频轮询还会把总线压垮。归类看语义，不看名字，同时给只读也配限流。</li>
+        <li><strong>物理安全不能交给权限层。</strong>权限分级管的是「Agent 能不能做」，管不了「做了会不会伤人、损设备」。急停、互锁、看门狗必须留在硬件和 PLC 层，Agent 的自动执行永远不能绕过硬联锁，也不该接管它们。</li>
+        <li><strong>断连与超时默认拒绝。</strong>边缘网关离线时，宁可退回只读并告警，也不要因为「联系不上确认人」就超时自动放行。</li>
+        <li><strong>审计要带策略版本。</strong>每次调用连同当时的策略版本一起落盘，后面复现问题时，才能分清是模型做错了，还是策略放错了。</li>
+      </ul>
+
+      <h2>几个常见反模式</h2>
+      <p>最后列几个我踩过或见过的坑，看到就该警惕：</p>
+      <ul>
+        <li>把 <code>shell</code> 或「执行脚本」整体塞进自动执行档——等于没有分级。</li>
+        <li>只在提示词里约束危险操作，执行层毫无校验。</li>
+        <li>确认卡片不显示参数、后果和回滚方式，只问「是否继续」。</li>
+        <li>靠「全部自动批准」「记住我的选择」来治确认疲劳。</li>
+        <li>只按工具名分档，不看参数、目标设备和时间窗。</li>
+        <li>忽略读操作的信息外泄：日志、序列号、内网地址直接进上下文甚至出本机。</li>
+      </ul>
+
+      <h2>写在最后</h2>
+      <p>把四篇串起来看：最小 Agent 讲的是「怎么循环、何时停」，MCP 讲的是「怎么连接、读写分开」，设备日志分析讲的是「外部内容只是数据」，这篇把反复提到的边界真正落成了<strong>一份可执行的运行时策略</strong>。权限分级不是不信任 Agent，而是让它在一个可承受的风险范围里放手干活——就像给驱动加权限检查，不是怀疑应用，而是让整个系统可以放心跑快。</p>
+      <p>权限和审计回答了「能做什么、做了什么」，还差最后一环：出了问题能不能复现。下一篇想写《Agent 的确定性重放：记录模型响应与工具结果，让故障可以复现》，聊聊怎么把一次 Agent 运行变成可回放的轨迹——这和排查一个偶现的嵌入式死机，本质上是同一件事。</p>
+
+      <a class="back-link" href="../index.html">← 返回首页</a>
+    </article>
+
+    <footer class="site-footer">
+      <p>© 2026 <a href="https://github.com/Ssnail666" target="_blank" rel="noopener">Ssnail666</a> · 由 GitHub Pages 强力驱动</p>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var btn = document.getElementById('theme-toggle');
+      var saved = localStorage.getItem('theme');
+      if (saved) root.setAttribute('data-theme', saved);
+      btn.addEventListener('click', function () {
+        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-theme', next);
+        localStorage.setItem('theme', next);
+      });
+    })();
+  </script>
+</body>
+</html>

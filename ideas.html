@@ -28,6 +28,18 @@
       <!-- 新想法复制下面整个 <div class="idea-card"> 块，放在最上面 -->
       <div class="idea-card">
         <div class="idea-head">
+          <span class="idea-title">给最小 Agent 加一个工具权限网关：一份策略文件 + 确认卡 + 审计日志</span>
+          <span class="status status-idea">想法中</span>
+        </div>
+        <p>写工具权限分级时想到的：把只读/需确认/自动执行三档和参数级约束写成一份 policy 文件，所有工具调用先过同一层闸门；需确认时生成带 change / consequence / rollback 的确认卡，自动执行档带前后校验与熔断，每次调用落带策略版本的审计记录。零依赖小原型，给 Agent 系列补一块真能跑的拼图。</p>
+        <div class="idea-foot">
+          <span class="idea-date">记录于 2026 年 12 月 14 日</span>
+          <div class="tags"><span class="tag">AI Agent</span><span class="tag">安全</span><span class="tag">工具</span></div>
+        </div>
+      </div>
+
+      <div class="idea-card">
+        <div class="idea-head">
           <span class="idea-title">做一个日志预处理小工具，一条命令生成可喂给 Agent 的输入</span>
           <span class="status status-idea">想法中</span>
         </div>
@@ -253,10 +265,11 @@
           <span class="status status-wip">进行中</span>
         </div>
         <div class="progress">
-          <div class="progress-bar" style="width: 35%;"></div>
+          <div class="progress-bar" style="width: 37%;"></div>
         </div>
-        <p class="progress-label">目标：52 篇 / 已完成：18 篇</p>
+        <p class="progress-label">目标：52 篇 / 已完成：19 篇</p>
         <ul class="changelog">
+          <li><strong>2026-12-14</strong> — 发布第 19 篇文章《Agent 的工具权限分级：只读、需确认、自动执行三档怎么划》</li>
           <li><strong>2026-12-14</strong> — 发布第 18 篇文章《用 AI Agent 做设备日志分析：从描述现象到可执行诊断》</li>
           <li><strong>2026-12-11</strong> — 发布第 17 篇文章《MCP 协议入门：让 AI Agent 安全连接工具与数据》</li>
           <li><strong>2026-12-10</strong> — 发布第 16 篇文章《从零实现一个最小 AI Agent：工具调用、状态机与停止条件》</li>
