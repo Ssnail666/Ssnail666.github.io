@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Agent 的确定性重放：让故障可以复现 | Ssnail666</title>
+  <meta name="description" content="同样的日志、同样的提示词，重跑一遍却没复现——这是 Agent 版的「Heisenbug」。聊聊为什么 Agent 故障难复现、要在哪三个边界记录什么、怎么用一条回放日志把故障钉死，以及为什么物理世界的写操作永远只能回放结果、不能真的重来。">
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+  <div class="theme-toggle-wrap">
+    <button id="theme-toggle" aria-label="切换深色模式">
+      <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l-1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l-1.4-1.4"/></svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M21 12.8A12 12 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+    </button>
+  </div>
+
+  <main class="container">
+    <article class="article">
+      <p class="article-meta"><time>2026 年 12 月 15 日</time><span class="dot">·</span>笔记<span class="dot">·</span>约 10 分钟</p>
+      <h1>Agent 的确定性重放：记录模型响应与工具结果，让故障可以复现</h1>
+
+      <p>上一篇写工具权限分级时，讲过一次产线事故：Agent 自己推理出「服务僵死」，连续调用重启，打断了正在跑夜间标定的采集服务。权限那篇回答的是「怎么让它别乱来」，但真正复盘时我们卡在了另一个地方——<strong>同样的日志、同样的提示词，重跑一遍，没复现。</strong></p>
+      <p>做过嵌入式的都懂这种感觉：一个偶现死机，接上调试器就消失，拔掉调试器又来。老外管它叫 Heisenbug——观测行为本身改变了被观测对象。Agent 的故障是它的近亲，而且更难缠：模型采样有随机性，工具结果依赖现场状态，时间还在往前走。所谓「同样的输入」，其实一次都不是真的同样。</p>
+      <p>这篇聊聊我怎么给 Agent 做<strong>确定性重放</strong>：把一次运行里所有不确定的输入都在边界上记下来，出问题时不再「重跑」，而是「回放」。这也是上一篇结尾预告的那篇——排查一个偶现的嵌入式死机，和复现一次 Agent 误动作，本质上是同一件事。</p>
+
+      <h2>为什么「重跑一遍」靠不住</h2>
+      <p>先把「不确定性」拆开看，才知道该记什么。一次 Agent 运行的输入，至少来自四个会变的地方：</p>
+      <table>
+        <thead>
+          <tr><th>来源</th><th>为什么每次都变</th><th>嵌入式里的对照物</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>模型采样</td><td>temperature &gt; 0 的随机性；即便 temperature=0，批处理、GPU 浮点归约、模型版本更新也会让输出漂移</td><td>未初始化的全局变量、编译优化改变时序</td></tr>
+          <tr><td>工具结果</td><td>读寄存器 / 日志时，现场状态已经变了；同一条命令不同时刻返回不同值</td><td>读取易失寄存器，值随外设状态变化</td></tr>
+          <tr><td>时间与随机</td><td>当前时间、生成的 ID、超时判定都影响分支</td><td>依赖 tick 的竞态、看门狗窗口</td></tr>
+          <tr><td>上下文与检索</td><td>提示词模板版本、RAG 检索命中、特性开关、会话历史</td><td>固件版本、配置字、上次遗留的状态</td></tr>
+        </tbody>
+      </table>
+      <p>关键在于：这些不确定性<strong>无法靠「固定随机种子」一次性消掉</strong>。模型 API 大多不让你控制底层采样实现，现场状态更不可能倒回。所以思路要反过来——既然重跑一定不一样，那就别重跑，把第一次运行时<strong>真实发生了什么</strong>原样记下来，之后用记录值把外部世界「喂」回去。这就是确定性重放的全部秘密。</p>
+
+      <h2>确定性重放：把外部世界换成一台录音机</h2>
+      <p>不确定性重放的核心只有一句话：<strong>在运行和外部世界之间插一层，凡是进来的不确定值，都记为一条事件；回放时不再访问真实世界，而是把事件照原样吐回去。</strong></p>
+      <p>这个思路在 Linux 上有个很成熟的前辈——<code>rr</code>，一个确定性反向调试器。它把程序和系统交互（系统调用、信号、时钟）全部记下来，之后你能像看录像一样倒带、单步、设反向断点。嵌入式里也有对应物：JTAG + trace buffer，或者逻辑分析仪抓总线，把「当时发生了什么」留下来再慢慢看。Agent 回放做的是同一件事，只不过记录的边界从系统调用换成了<strong>模型调用和工具调用</strong>。</p>
+
+      <h2>三个边界，决定记什么</h2>
+      <p>记录不是越多越好，也不是把日志打满就算数——那只会得到一堆没法回放的文本。真正有用的是在三个边界上记录<strong>结构化的、可原样注入的</strong>数据：</p>
+      <table>
+        <thead>
+          <tr><th>边界</th><th>必须记录</th><th>为什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>模型边界</td><td>完整 messages、模型版本/id、采样参数（temperature / top_p / seed）、原始响应（content + tool_calls + finish_reason + usage）</td><td>存原始响应，不存解析后的结论。回放时直接注入原始响应，才能字节级复现那次「想法」</td></tr>
+          <tr><td>工具边界</td><td>工具名、参数、返回的原始值、耗时、错误信息</td><td>写操作只记结果不重放执行（详见后文）；读操作记下当时的值，回放才能还原现场</td></tr>
+          <tr><td>上下文边界</td><td>时钟、环境变量、会话状态、检索命中的文档、特性开关、提示词版本哈希</td><td>这些是「隐形输入」，漏一个就可能复现不出来</td></tr>
+        </tbody>
+      </table>
+      <p>一条 append-only 的 JSONL 事件日志就够用。每条带序号、类型、时间戳和内容哈希，串成一条可校验的链：</p>
+      <pre><code>{"seq":0,"type":"ctx","ts":"2026-12-14T02:13:41.220Z",
+ "data":{"prompt_hash":"7f3a...","model":"gpt-x-2026-12-01",
+         "temperature":0.2,"seed":null,"features":{"v2_replay":true}}}
+{"seq":1,"type":"model_call","ts":"...Z",
+ "data":{"messages":[{"role":"system","content":"..."},{"role":"user","content":"..."}],
+         "response":{"content":null,
+           "tool_calls":[{"name":"modbus.read_holding","args":{"addr":"0x0001"}}],
+           "finish_reason":"tool_calls","usage":{"in":912,"out":37}}}}
+{"seq":2,"type":"tool_result","ts":"...Z",
+ "data":{"call_id":"c1","name":"modbus.read_holding","args":{"addr":"0x0001"},
+         "result":318,"latency_ms":12,"ok":true}}
+{"seq":3,"type":"model_call","ts":"...Z",
+ "data":{"messages":["...","..."],
+         "response":{"content":"服务可能僵死，建议重启","tool_calls":[
+           {"name":"service.restart","args":{"unit":"data-collector"}}],
+           "finish_reason":"tool_calls","usage":{"in":1103,"out":28}}}}
+...</code></pre>
+
+      <h2>记录要放在边界层，别散在业务逻辑里</h2>
+      <p>这点最接近嵌入式的工程直觉：<strong>插桩要插在 HAL / 驱动边界，不要满屏 printf。</strong>到处撒 printf 不仅乱，还会改变时序，把问题本身改没了。Agent 也一样——记录逻辑应该收敛到模型客户端和工具注册表这两个「闸口」，所有出口都从这里过，业务代码一行不用改。</p>
+      <p>做法是把模型和工具都包一层 recorder。调用前记请求，调用后记原始响应，回放时切换成一个 replay adapter——它不真的调 API、不真的碰设备，只按 <code>(seq, call_index)</code> 从日志里取值吐回去：</p>
+      <pre><code>class Recorder:
+    def __init__(self, sink): self.sink, self.seq = sink, 0
+
+    def around_model(self, call):
+        req = call.describe()                 # messages + 参数 + 模型版本
+        res = call()                          # 真实调用
+        self.sink.append(self.seq, "model_call", req, res.raw)
+        self.seq += 1
+        return res
+
+    def around_tool(self, call):
+        req = call.describe()                 # 工具名 + 参数
+        res = call()                          # 真实调用
+        self.sink.append(self.seq, "tool_result", req, res.raw)
+        self.seq += 1
+        return res
+
+class ReplayAdapter:
+    def __init__(self, trace): self.trace, self.i = trace, 0
+
+    def model_call(self, req):
+        ev = self.trace[self.i]; self.i += 1
+        assert same_shape(ev.data.request, req), "调用顺序漂移，回放失真"
+        return ev.data.response            # 直接吐记录值，不联网
+
+    def tool_result(self, req):
+        ev = self.trace[self.i]; self.i += 1
+        return ev.data.result              # 回放结果，绝不再次执行</code></pre>
+      <p>注意 <code>assert same_shape(...)</code>：回放时会校验这次请求的形状是否和记录一致。一旦代码改动让调用顺序或参数结构变了，回放立刻报错，而不是悄悄喂一个对不上的旧值——这正是回放比「打印日志看一眼」可靠的地方。</p>
+
+      <h2>严格重放与重演，是两回事</h2>
+      <p>回放有两种模式，别混为一谈：</p>
+      <ul>
+        <li><strong>严格重放（replay）：</strong>所有模型响应和工具结果都用记录值，一次真实调用都不发。用来<strong>复现故障</strong>和做<strong>回归测试</strong>——改完代码，拿出问题的那条轨迹重放，看问题是不是真消失了，而且不会引入新的随机性。</li>
+        <li><strong>重演（re-simulate）：</strong>工具结果用记录值，模型重新调用（配固定 seed）。用来验证「改提示词 / 换策略后，这一类问题会不会被修好」——它测的是改进是否泛化，所以故意保留模型的真实采样。</li>
+      </ul>
+      <p>一个容易踩的坑：以为设了 <code>temperature=0</code> 就等于确定性。它只是把采样温度降到最低，<strong>不等于字节级可复现</strong>——服务端的批处理顺序、浮点归约、模型权重的小版本更新，都可能让输出漂移。想让回归测试稳定，唯一靠谱的还是存下原始响应做严格重放；<code>temperature=0</code> 和固定 seed 只是让「重演」尽量接近，不是替代。</p>
+
+      <h2>物理世界的写操作：只回放结果，绝不重来</h2>
+      <p>这是把回放搬到嵌入式 / 工控现场时，最要命的一条。软件世界重跑一个函数大不了慢点；物理世界不行——继电器不会因为你想复盘就自己复位，写进 PLC 的设定值重来一次可能就是一次真实的生产扰动。</p>
+      <p>所以回放的纪律是：<strong>只读工具回放记录值；写工具永远只回放它的返回值，绝不重新执行动作。</strong>回放引擎里应有硬性隔离——replay adapter 面对写类工具时，只从日志吐结果，物理执行通道在回放模式下直接断开。这和上一篇「物理安全不能交给权限层」是同一个道理的延伸：回放是调试工具，不是控制通道。</p>
+      <p>还有个好用的做法：把回放日志和权限审计日志<strong>对齐同一个序号</strong>。前面的文章说过审计要带策略版本；当回放日志也能指到「这次调用当时用的是哪一版策略」，复盘就能分清：是模型推理错了，还是策略放错了，还是现场状态本来就不对。三份日志一条时间线，问题无所遁形。</p>
+
+      <h2>回放不是根因分析</h2>
+      <p>说清楚边界，免得对它期待过高。确定性回放能可靠地回答「<strong>当时到底发生了什么</strong>」，但它回答不了「<strong>为什么会这样</strong>」——那仍然要靠人去推理，就像 core dump 能告诉你崩溃那一刻的寄存器，却不会替你写出 bug 根因。</p>
+      <p>几条我给自己定的边界：</p>
+      <ul>
+        <li><strong>回放 ≠ 定位。</strong>它把偶现变成必现，把「重跑碰运气」变成「稳定复现后单步看」，仅此而已。</li>
+        <li><strong>别让日志变胖。</strong>全量记录烧 token、占存储、还容易混进密钥和内网地址。录制时在边界脱敏（复用日志分析那篇的裁剪思路），对高频调用采样，只把「黄金轨迹」——回归集里那几条真正值钱的——长期留存。</li>
+        <li><strong>模型漂移会让旧轨迹过期。</strong>模型版本一换，旧轨迹的严格重放还能复现「历史」，但重演结果不再可比。黄金集要钉在固定模型版本上，换版本时重录一批。</li>
+        <li><strong>从第一天就为回放设计。</strong>给每次外部交互分配稳定的 call_id、让工具和提示词可版本化、别让工具自己读系统时间做判断。事后补记录永远比一开始就留好接口难。</li>
+      </ul>
+
+      <h2>写在最后</h2>
+      <p>把五篇串起来：最小 Agent 讲「怎么循环、何时停」，MCP 讲「怎么连接、读写分开」，设备日志分析讲「外部内容只是数据」，工具权限分级讲「边界怎么落成运行时策略」，这篇补上最后一环——<strong>出了问题能不能稳定复现</strong>。就像给驱动加日志、给固件留 core dump、给系统配 <code>rr</code>，回放不是不信任 Agent，而是让每一次故障都能从「玄学」变成「可复盘的工程问题」。</p>
+      <p>回放里还有一个绕不开的角色：上下文边界里那一批「检索命中的文档」。Agent 的表现，很大程度取决于我们把什么喂给了它。下一篇想写《RAG 不只看召回率：个人知识库的工程实践与评估方法》，聊聊怎么把一堆笔记变成一个检索可靠、可评估的知识底座——把这几篇里反复说的「喂给 Agent 什么」，正面回答一次。</p>
+
+      <a class="back-link" href="../index.html">← 返回首页</a>
+    </article>
+
+    <footer class="site-footer">
+      <p>© 2026 <a href="https://github.com/Ssnail666" target="_blank" rel="noopener">Ssnail666</a> · 由 GitHub Pages 强力驱动</p>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var btn = document.getElementById('theme-toggle');
+      var saved = localStorage.getItem('theme');
+      if (saved) root.setAttribute('data-theme', saved);
+      btn.addEventListener('click', function () {
+        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-theme', next);
+        localStorage.setItem('theme', next);
+      });
+    })();
+  </script>
+</body>
+</html>

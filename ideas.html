@@ -28,6 +28,18 @@
       <!-- 新想法复制下面整个 <div class="idea-card"> 块，放在最上面 -->
       <div class="idea-card">
         <div class="idea-head">
+          <span class="idea-title">做一个零依赖的 Agent 回放器：录制边界事件，一条命令回放故障</span>
+          <span class="status status-idea">想法中</span>
+        </div>
+        <p>写确定性重放时想到的：把「模型客户端 + 工具注册表」两层 recorder 做成一个零依赖小库，运行时录 JSONL 事件日志，出问题时用 replay adapter 把记录值喂回去复现。再配一份「黄金轨迹」回归集，改完 prompt/策略重放一遍看问题有没有真消失。严格重放与重演两种模式分开，写工具只回放结果不重执行。</p>
+        <div class="idea-foot">
+          <span class="idea-date">记录于 2026 年 12 月 15 日</span>
+          <div class="tags"><span class="tag">AI Agent</span><span class="tag">可观测性</span><span class="tag">工具</span></div>
+        </div>
+      </div>
+
+      <div class="idea-card">
+        <div class="idea-head">
           <span class="idea-title">给最小 Agent 加一个工具权限网关：一份策略文件 + 确认卡 + 审计日志</span>
           <span class="status status-idea">想法中</span>
         </div>
@@ -265,10 +277,11 @@
           <span class="status status-wip">进行中</span>
         </div>
         <div class="progress">
-          <div class="progress-bar" style="width: 37%;"></div>
+          <div class="progress-bar" style="width: 38%;"></div>
         </div>
-        <p class="progress-label">目标：52 篇 / 已完成：19 篇</p>
+        <p class="progress-label">目标：52 篇 / 已完成：20 篇</p>
         <ul class="changelog">
+          <li><strong>2026-12-15</strong> — 发布第 20 篇文章《Agent 的确定性重放：记录模型响应与工具结果，让故障可以复现》</li>
           <li><strong>2026-12-14</strong> — 发布第 19 篇文章《Agent 的工具权限分级：只读、需确认、自动执行三档怎么划》</li>
           <li><strong>2026-12-14</strong> — 发布第 18 篇文章《用 AI Agent 做设备日志分析：从描述现象到可执行诊断》</li>
           <li><strong>2026-12-11</strong> — 发布第 17 篇文章《MCP 协议入门：让 AI Agent 安全连接工具与数据》</li>
