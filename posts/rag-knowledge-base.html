@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RAG 不只看召回率：个人知识库的工程实践与评估方法 | Ssnail666</title>
+  <meta name="description" content="把一堆异构笔记变成检索可靠、可评估的知识底座，靠的不是换个更炫的向量模型。聊聊入库前的治理、混合检索与元数据过滤、四个评估维度，以及什么时候根本不该上 RAG。">
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+  <div class="theme-toggle-wrap">
+    <button id="theme-toggle" aria-label="切换深色模式">
+      <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l-1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l-1.4-1.4"/></svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M21 12.8A12 12 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+    </button>
+  </div>
+
+  <main class="container">
+    <article class="article">
+      <p class="article-meta"><time>2026 年 12 月 16 日</time><span class="dot">·</span>笔记<span class="dot">·</span>约 10 分钟</p>
+      <h1>RAG 不只看召回率：个人知识库的工程实践与评估方法</h1>
+
+      <p>上一篇写确定性重放时，把一次 Agent 运行的输入拆成四个来源，其中一个是「上下文与检索」——提示词模板、RAG 检索命中的文档、特性开关、会话历史。当时说这些是「隐形输入」，漏记一个就可能复现不出来。写完那篇我意识到一个尴尬的事实：前面五篇 Agent 文章反复在讲「喂给 Agent 什么」，却一直没正面回答——<strong>那些知识到底从哪来，凭什么信它？</strong></p>
+      <p>这篇补上这一课，也正好接住上一篇结尾的预告。我把自己这几年攒的技术笔记、踩坑记录、技术日记当成语料，真搭了一个能用的检索底座，过程中踩的坑比想象中多。结论先说在前面：<strong>RAG 的效果上限，是由「入库前的治理」决定的，不是由你选了哪个向量模型决定的。</strong></p>
+
+      <h2>为什么「召回率」是个漂亮但危险的指标</h2>
+      <p>聊 RAG 时最常见的开场是「我的召回率做到了 95%」。听起来很厉害，但这个数字和你真正关心的事——「答案对不对、能不能溯源、有没有一本正经地编」——之间隔着好几层。</p>
+      <p>召回率只衡量一件事：相关的文档有没有进入候选集。它不管进来的是不是最相关的那条，也不管 Agent 拿这些文档有没有生成出正确答案。做嵌入式的都懂这种落差：<strong>召回率像「传感器有没有采到信号」，而你要的是「控制决策对不对」。</strong>采到了信号，但噪声大、没标定、时序错了，照样误动作。</p>
+      <p>举个我真实遇到的例子。问知识库：「Modbus 异常码 0x83 怎么处理？」召回率看着不错——返回了一堆栈讲 Modbus 功能码的笔记。但答案里没有我那次在现场踩坑记下的具体处理（从站异常应答的排查顺序），反而混进了另一台设备的寄存器配置，张冠李戴。<strong>召回成功了，答案却是有害的。</strong>从那以后我不再单看召回率。</p>
+
+      <h2>我的知识库现状：一堆「诚实但杂乱」的笔记</h2>
+      <p>先说清楚语料，因为 RAG 的方案完全取决于你手里是什么货。我的知识库来源大概是这几类：</p>
+      <ul>
+        <li><strong>技术博客草稿与成稿</strong>——质量高但数量少，有些还是半成品；</li>
+        <li><strong>用 Git 管理的踩坑笔记</strong>（就是之前那篇《用 Git 管理个人知识库》里的仓库）——按项目分目录，带 commit 历史，但格式自由；</li>
+        <li><strong>技术日记</strong>——现象 / 假设 / 验证 / 结论，价值密度高，但记的是当下上下文，脱离时间就难懂；</li>
+        <li><strong>规格书与 PDF</strong>——Modbus 协议规范、芯片 datasheet，表格多、代码块多；</li>
+        <li><strong>收藏文章</strong>——最杂的一类，有定论也有过时信息，还有互相矛盾的观点。</li>
+      </ul>
+      <p>这类个人知识库有个共同特征：<strong>格式不一、时效不一、新旧结论并存。</strong>一篇三年前记的「推荐方案 A」，可能被后来的「A 有坑，改用 B」取代，但两篇都还在库里。如果把这堆东西不做处理直接喂给检索，等于把工程师最讨厌的东西——<strong>没有版本号的源代码</strong>——搬进了知识系统。日志分析那篇讲「垃圾进垃圾出」，这里一模一样。</p>
+
+      <h2>第一关：分块（chunking）比换模型重要得多</h2>
+      <p>大多数人搭 RAG 的第一步是选 embedding 模型，其实真正决定成败的是第一步之前的「切法」。切得不好，再好的模型也救不回来。我的原则是<strong>按语义单元切，不按固定字符数切</strong>。</p>
+      <table>
+        <thead>
+          <tr><th>切法</th><th>后果</th><th>适合什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>固定 N 字符硬切</td><td>把一句话、一个代码块从中间劈开，检索到半截结论</td><td>几乎不用，除非语料本身无结构</td></tr>
+          <tr><td>按标题 / 段落</td><td>保住语义完整，最稳妥的默认选择</td><td>技术笔记、博客、规格书正文</td></tr>
+          <tr><td>按「一个坑 / 一个结论」</td><td>粒度最贴合提问，命中率高</td><td>踩坑笔记、技术日记、FAQ</td></tr>
+          <tr><td>代码块 / 表格整体保留</td><td>不切断配置片段和参数表，避免答案缺行少列</td><td>datasheet、寄存器表、配置示例</td></tr>
+        </tbody>
+      </table>
+      <p>比切法更重要的是<strong>给每个块挂上元信息（metadata）</strong>。这是个人知识库相对公版 RAG 的最大优势——你清楚每篇笔记的来龙去脉，这些字段直接决定后面能不能过滤、能不能溯源：</p>
+      <pre><code>{
+  "chunk_id": "modbus-note-03#2",
+  "text": "从站返回 0x83 ... 先确认异常码子码，再查寄存器地址映射 ...",
+  "meta": {
+    "source": "notes/modbus/abnormal-response.md",
+    "git_commit": "a1b2c3d",
+    "date": "2026-09-14",
+    "device": "M900 网关",
+    "project": "鹤伊高速",
+    "status": "current",       // current | superseded | draft
+    "superseded_by": null
+  }
+}</code></pre>
+      <p>其中 <code>status</code> 和 <code>superseded_by</code> 两个字段，专治「新旧结论并存」。发现旧笔记被新结论取代时，<strong>不要删除它</strong>——删除会丢失历史，也会让引用了它的旧文章失去依据。正确做法是标记为 <code>superseded</code> 并指向新笔记，检索时降权。这和代码仓库里不删历史、只打 deprecated 标记是一个道理。</p>
+
+      <h2>第二关：混合检索 + 元数据过滤，别只靠向量</h2>
+      <p>纯向量检索擅长语义相似，但技术知识库里<strong>精确术语特别多</strong>：错误码 0x83、寄存器地址 0x0001、函数名 <code>addr2line</code>、型号 M900。这些东西语义向量反而糊，关键词匹配才准。所以我把检索做成两路并联：</p>
+      <ul>
+        <li><strong>向量检索</strong>负责「意思相近」——用自然语言问「网关读不到数据怎么办」也能命中相关笔记；</li>
+        <li><strong>关键词检索（BM25）</strong>负责「字面精确」——输入 0x83 或某个函数名，直接命中；</li>
+        <li>两路结果合并后，再用一个<strong>重排（rerank）</strong>模型挑出最相关的几条。</li>
+      </ul>
+      <p>更关键的是<strong>先过滤、再检索</strong>。这是我这个嵌入式知识库特有的强约束：问的是 M900 的问题，就别把 OpenHarmony 笔记混进来；查的是当前有效结论，就先把 <code>superseded</code> 的降权。元数据在这里从「附属信息」变成了「硬约束」：</p>
+      <pre><code>def retrieve(query, *, device=None, only_current=True, top_k=5):
+    # 1. 元数据先圈定范围：像查表前的 WHERE 条件
+    candidates = store.filter(
+        device=device if device else None,
+        status="current" if only_current else None,
+    )
+    # 2. 两路召回
+    dense = vector_search(candidates, query, k=top_k * 4)
+    sparse = bm25_search(candidates, query, k=top_k * 4)
+    # 3. 融合 + 重排
+    merged = reciprocal_rank_fusion(dense, sparse)
+    return rerank(query, merged)[:top_k]</code></pre>
+      <p>把 <code>store.filter</code> 类比成数据库查询的 WHERE，或者驱动里读寄存器前的地址范围检查——<strong>先缩小搜索空间，再谈匹配质量</strong>，这个思路走到哪都成立。</p>
+
+      <h2>第三关：评估要看四个维度，不是一个是「编没编」</h2>
+      <p>没有评估，RAG 就只是「看着能用」的 demo。我攒了一份<strong>黄金问答集</strong>——30 多条从真实踩坑和真实提问里摘出来的问题，每条标注了标准答案和依据文档。这和最小 Agent 那篇的评估集、回放那篇的黄金轨迹，是同一个方法论：<strong>先把「对」定义下来，才谈得上改进。</strong></p>
+      <p>对每个问题，我盯四个维度，而不是只看一个召回率：</p>
+      <table>
+        <thead>
+          <tr><th>维度</th><th>衡量什么</th><th>为什么重要</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>检索命中（recall@k / MRR）</td><td>对的文档有没有进前列</td><td>基础盘，但不是终点</td></tr>
+          <tr><td>忠实度（faithfulness）</td><td>答案里的话是否都能追溯到检索内容</td><td><strong>知识库场景的头号指标</strong>——编造比召回少更致命</td></tr>
+          <tr><td>答案相关性（answer relevancy）</td><td>答案是否切题、有用</td><td>防止「句句有出处，但答非所问」</td></tr>
+          <tr><td>拒答正确率</td><td>库里没有时，是否老实说「不知道」</td><td>工控场景里，一个编出来的处理步骤可能造成真实损失</td></tr>
+        </tbody>
+      </table>
+      <p>评估的骨架其实很短，重点是理解每个分数在说什么，而不是堆一堆库：</p>
+      <pre><code>for case in golden_set:
+    ctx = retrieve(case.question, device=case.device)   # 检索
+    ans = agent.answer(case.question, ctx)              # 生成
+
+    scores = {
+        "recall":    recall_at_k(ctx, case.gold_docs),
+        "faithful":  all_claims_supported(ans, ctx),    # 每句话都能在 ctx 找到出处？
+        "relevant":  is_relevant(ans, case.question),
+        "abstain_ok": (not case.has_answer) and says_unknown(ans),
+    }
+    report.append(case.id, scores)
+
+# 改动前后的关键：忠实度和拒答正确率不能掉
+assert report.mean("faithful") &gt;= baseline.faithful
+assert report.mean("abstain_ok") &gt;= baseline.abstain_ok</code></pre>
+      <p>我给自己定的硬规矩：<strong>任何一次改动（换切法、调 top-k、改提示词），忠实度和拒答正确率都不能下降。</strong>召回率涨了但忠实度跌了，宁可回退。这条线和回放那篇「回归集里黄金轨迹不能退化」是同一套纪律。</p>
+
+      <h2>第四关：检索结果怎么喂，是门上下文工程</h2>
+      <p>检索到好文档，不等于 Agent 能用好。喂的方式同样决定成败，几个我踩过的坑：</p>
+      <ul>
+        <li><strong>不是越多越好。</strong>top-k 开到 20，看似信息全，实则稀释注意力、挤占上下文窗口、烧掉 token。我一般重排后留 3~5 条，宁精勿多。</li>
+        <li><strong>带上来源，让答案可溯源。</strong>每条检索片段都附上 <code>source</code> 和 <code>date</code>，要求 Agent 回答时标注出处。这样一旦答错，能立刻定位是哪条笔记的问题——和回放日志里记录检索命中是配套的。</li>
+        <li><strong>把「不知道」写进提示词。</strong>明确告诉 Agent：如果检索内容不足以回答，就直说不知道，不要用通用知识补全。工控现场，一句编出来的操作步骤可能就是一次真实扰动。</li>
+      </ul>
+      <p>这些「检索命中的文档」，正是回放那篇里说的上下文边界的一部分——<strong>它们既是喂给 Agent 的输入，也是故障复现时必须原样记下来的证据。</strong>两条线在这里合拢了。</p>
+
+      <h2>什么时候根本不该上 RAG</h2>
+      <p>写了这么多优点，也得说清楚边界。有几类情况我明确不上 RAG：</p>
+      <ul>
+        <li><strong>知识量小、且结构稳定。</strong>几十条规则，直接放进系统提示词或做成一个工具查询，比搭一套检索简单可靠。上了 RAG 反而多一层不确定性。</li>
+        <li><strong>要的是精确数值或实时状态。</strong>问「当前寄存器值是多少」，应该去读设备、查数据库，而不是检索一篇描述它的文档。文档永远是旧的，设备才是真的。</li>
+        <li><strong>没精力维护黄金问答集。</strong>没有评估集的 RAG 会悄悄退化成「能演示、不可信」。如果养不起评估，不如老实承认这是个 demo。</li>
+        <li><strong>语料本身没治理。</strong>新旧结论打架、格式混乱、没人维护——先治理语料，再谈检索。这和《零依赖项目的好处与边界》里那个判断一样：先想清楚代价，再决定引入什么。</li>
+      </ul>
+
+      <h2>写在最后</h2>
+      <p>把六篇串起来看：最小 Agent 讲「怎么循环、何时停」，MCP 讲「怎么连接、读写分开」，设备日志分析讲「外部内容只是数据」，工具权限分级讲「边界怎么落成策略」，确定性重放讲「出了问题能不能复现」，这篇补上「<strong>Agent 凭什么知道、我们凭什么信它知道的</strong>」。一路走下来，主线其实只有一条——<strong>把每一处不确定都说清楚、管起来、可验证。</strong></p>
+      <p>检索结果怎么喂给 Agent，本质上是「上下文工程」的一部分：长任务里怎么管理记忆、裁剪历史、压缩状态。下一篇想写《上下文工程：Agent 长任务里如何管理记忆、裁剪历史与压缩状态》，把这几篇里零散提到的「上下文边界」正面展开讲一次。</p>
+
+      <a class="back-link" href="../index.html">← 返回首页</a>
+    </article>
+
+    <footer class="site-footer">
+      <p>© 2026 <a href="https://github.com/Ssnail666" target="_blank" rel="noopener">Ssnail666</a> · 由 GitHub Pages 强力驱动</p>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var btn = document.getElementById('theme-toggle');
+      var saved = localStorage.getItem('theme');
+      if (saved) root.setAttribute('data-theme', saved);
+      btn.addEventListener('click', function () {
+        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-theme', next);
+        localStorage.setItem('theme', next);
+      });
+    })();
+  </script>
+</body>
+</html>
