@@ -28,6 +28,18 @@
       <!-- 新想法复制下面整个 <div class="idea-card"> 块，放在最上面 -->
       <div class="idea-card">
         <div class="idea-head">
+          <span class="idea-title">做一个上下文装配器：把四类上下文拼成可复现的 prompt</span>
+          <span class="status status-idea">想法中</span>
+        </div>
+        <p>写上下文工程时想到的：做一个零依赖小工具，输入系统约束、工作台账、检索片段和裁剪后的历史，按固定顺序拼出一份 prompt，同时输出 token 预算账单和每段的来源指针。 tooling 就照嵌入式内存布局的思路——稳定前缀固定地址、可变部分单独划区。拼出来的 prompt 连同台账一起进回放日志，让「这次到底喂了什么」可复现。</p>
+        <div class="idea-foot">
+          <span class="idea-date">记录于 2026 年 12 月 17 日</span>
+          <div class="tags"><span class="tag">AI Agent</span><span class="tag">上下文工程</span><span class="tag">工具</span></div>
+        </div>
+      </div>
+
+      <div class="idea-card">
+        <div class="idea-head">
           <span class="idea-title">给「判断力」做一张自检清单：定义问题 / 判断结果 / 为后果负责</span>
           <span class="status status-idea">想法中</span>
         </div>
@@ -301,10 +313,11 @@
           <span class="status status-wip">进行中</span>
         </div>
         <div class="progress">
-          <div class="progress-bar" style="width: 42%;"></div>
+          <div class="progress-bar" style="width: 44%;"></div>
         </div>
-        <p class="progress-label">目标：52 篇 / 已完成：22 篇</p>
+        <p class="progress-label">目标：52 篇 / 已完成：23 篇</p>
         <ul class="changelog">
+          <li><strong>2026-12-17</strong> — 发布第 23 篇文章《上下文工程：Agent 长任务里如何管理记忆、裁剪历史与压缩状态》</li>
           <li><strong>2026-12-16</strong> — 发布第 22 篇文章《AI 时代人最核心的竞争力是什么》</li>
           <li><strong>2026-12-16</strong> — 发布第 21 篇文章《RAG 不只看召回率：个人知识库的工程实践与评估方法》</li>
           <li><strong>2026-12-15</strong> — 发布第 20 篇文章《Agent 的确定性重放：记录模型响应与工具结果，让故障可以复现》</li>
