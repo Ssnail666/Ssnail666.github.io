@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>给 RAG 检索结果做可溯源标注：让每条答案都能指回原始笔记与 commit | Ssnail666</title>
+  <meta name="description" content="RAG 的答案如果指不回它来自哪篇笔记、哪次提交、哪一段落，就只是「看起来对」。聊聊溯源要标什么、怎么从入库到出答案全链路埋点，以及怎么用它把忠实度评估和故障回放串成闭环。">
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+  <div class="theme-toggle-wrap">
+    <button id="theme-toggle" aria-label="切换深色模式">
+      <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l-1.4-1.4"/></svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M21 12.8A12 12 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+    </button>
+  </div>
+
+  <main class="container">
+    <article class="article">
+      <p class="article-meta"><time>2026 年 12 月 18 日</time><span class="dot">·</span>笔记<span class="dot">·</span>约 10 分钟</p>
+      <h1>给 RAG 检索结果做可溯源标注：让每条答案都能指回原始笔记与 commit</h1>
+
+      <p>写 RAG 那篇时，我在「四维评估」里放了忠实度这一维，还留了个伏笔：摘要也好、答案也好，每句话都得能追溯到原始记录。写上下文工程时又留了一句「检索知识要带上来源」。这篇把这个反复出现的「带上来源」正面展开。</p>
+      <p>起因是一次真实的张冠李戴。我让 Agent 查「M900 网关掉线时那个 0x83 错误码怎么回事」，它答得头头是道，还给出了处理建议。我一时没多想，直到几天后在另一个设备日志里又看到 0x83，才发现不对——<strong>Agent 引的那条笔记，说的是另一台设备、另一个版本的 0x83，含义完全不同。</strong>两条笔记都写在知识库里，都提到 0x83，看起来都对，问题在于答案没有告诉我它到底信的是哪一条。</p>
+      <p>做嵌入式久了，这种事我太熟了。示波器上一条波形，不标探头接在哪、什么时刻抓的、哪个通道，波形本身就毫无意义；一段日志，不带时间戳和固件版本，出问题时就是废纸。<strong>RAG 的答案没有来源，等于一条没有时间戳的日志</strong>——它可能是对的，但你没法验证。这篇就聊聊怎么让每条答案都能指回原始笔记与 commit，把「相信」变成「验证」。核心观点一句：<strong>可溯源不是给答案加个好看的脚注，而是把「Agent 凭什么这么说」变成一条能被人和程序顺着走回去的链路。</strong></p>
+
+      <h2>为什么要溯源：它解决的是「验证」，不是「好看」</h2>
+      <p>很多人把引用标注当成 UI 上的点缀，觉得是给最终用户看的礼貌。但在我的工程习惯里，溯源首先是给自己用的工具。它至少解决三件实打实的事：</p>
+      <ul>
+        <li><strong>验证正确性。</strong>答案说「按文档 2.3 节，对时窗口要禁用自动写」——我点开那条笔记，对着原文看一眼就知道对不对。没有来源，我只能选择信或不信，这是最糟糕的状态。</li>
+        <li><strong>定位冲突与过期。</strong>前面那次张冠李戴，如果有来源标注，我一眼就能看到「哦，这条是 B 设备 v1.2 的笔记，早被新笔记取代了」，而不是等几天后靠巧合发现。</li>
+        <li><strong>让评估自动化有地基。</strong>RAG 篇说的忠实度、回放篇说的黄金轨迹，本质上都要回答「答案有没有超出依据」。没有来源，这个判断只能靠人肉；有了结构化的 citation，它就能写进校验脚本。</li>
+      </ul>
+      <p>反过来说，一个不溯源的 RAG 系统，评估做得再花哨也建立在沙子上——你连「这句话依据在哪」都说不清，谈什么忠实度。</p>
+
+      <h2>溯源要标什么：一个最小可用字段集</h2>
+      <p>溯源的最小单位，是让一条答案断言能唯一定位到「哪份资料的哪一段、哪个版本」。我用的字段集大致是这样，多一个嫌重、少一个不够用：</p>
+      <table>
+        <thead>
+          <tr><th>字段</th><th>作用</th><th>为什么必须有</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>path</td><td>笔记在仓库里的路径</td><td>知道是哪份文档</td></tr>
+          <tr><td>commit</td><td>入库时该文档的提交号</td><td>固定版本，笔记改了也能找回当时那版</td></tr>
+          <tr><td>section / lines</td><td>段落标题或行号区间</td><td>定位到具体段落，而不是整篇文档</td></tr>
+          <tr><td>doc_time</td><td>文档记录的事实时间</td><td>区分「笔记写的时刻」和「事实发生的时刻」</td></tr>
+          <tr><td>blob_sha</td><td>该段原文的哈希</td><td>检测原文有没有被悄悄改过</td></tr>
+          <tr><td>status / superseded_by</td><td>现行还是已被取代</td><td>冲突时优先展示有效版本</td></tr>
+        </tbody>
+      </table>
+      <p>落成一个 citation 结构，长这样。注意它把「答案断言」和「支撑它的原文片段」绑在了一起，这是后面做忠实度校验的关键：</p>
+      <pre><code>{
+  "citation_id": "c1",
+  "source": {
+    "path": "notes/M900/掉线排查.md",
+    "commit": "a1b2c3d",
+    "section": "2.3 NTP 对时段",
+    "lines": "48-52",
+    "doc_time": "2026-11-08",
+    "blob_sha": "9f2c1ab"
+  },
+  "quote": "NTP 对时会触发总线复位，需在对时窗口内禁用自动写",
+  "answer_claim": "掉线与 NTP 对时的总线复位有关"
+}</code></pre>
+      <p>这里有个容易被忽视的区分：<code>commit</code> 是笔记仓库的版本号，<code>doc_time</code> 是笔记里记录的那件事发生的时间。工控现场经常有「后补的笔记记的是几个月前的故障」，两者混在一起就会判断错时效。就像日志里既有抓包时间也有事件时间，缺一个都还原不了现场。</p>
+
+      <h2>怎么落地：从入库到出答案，全链路埋点</h2>
+      <p>溯源不是最后一步贴个标签，而是要在整条链路上都带着元数据跑。链路分四段，一段都不能丢：</p>
+      <p><strong>第一段，入库时给每个 chunk 打上身份。</strong>这正好接上 RAG 篇讲的元数据治理——切分文档时，别只留文本，把路径、commit、行号、时间、状态一起写进元数据：</p>
+      <pre><code>def make_chunk(path, text, start_line, end_line, commit):
+    meta = read_front_matter(path)
+    return {
+        "id": f"{commit[:7]}:{path}:{start_line}",
+        "text": text,
+        "meta": {
+            "path": path,
+            "commit": commit,
+            "lines": f"{start_line}-{end_line}",
+            "doc_time": meta.get("updated"),
+            "status": meta.get("status", "current"),
+            "superseded_by": meta.get("superseded_by"),
+            "blob_sha": blob_hash(text),
+        },
+    }</code></pre>
+      <p><strong>第二段，检索时让元数据跟着结果一起返回。</strong>很多检索接口只吐文本，这一步就把来源丢了。我的做法是 top-k 返回的每个片段都带完整 meta，后面生成和展示才有得用。</p>
+      <p><strong>第三段，生成时要求每个断言后附 citation id，并做白名单校验。</strong>模型有个坏毛病：会编造一个看起来很像的引用。所以答案生成完，必须校验它用的 id 是不是这次真检索出来的：</p>
+      <pre><code>import re
+
+allowed = {c["id"] for c in retrieved_chunks}
+
+def check_citations(answer, allowed):
+    used = re.findall(r"\[(c\d+)\]", answer)
+    bad = [x for x in used if x not in allowed]
+    if bad:
+        raise ValueError(f"模型引用了未检索到的片段: {bad}")
+    return used</code></pre>
+      <p>这层和权限那篇的「闸门」是同一个思路：<strong>不信任模型的自觉，用代码兜底。</strong>引用了不存在的片段，直接判失败、重试，而不是让它蒙混过关。</p>
+      <p><strong>第四段，展示时把 citation 渲染成可点击的链接。</strong>点一下就跳到笔记仓库对应 commit 的那一行，并高亮支撑句。链接形如 <code>https://github.com/Ssnail666/notes/blob/a1b2c3d/notes/M900/掉线排查.md#L48-L52</code>——来源不再是一句干巴巴的「据文档」，而是一条真能走回去的路。</p>
+
+      <h2>三个真实的坑，以及怎么绕</h2>
+      <p>这套东西我踩过几个坑，都不是理论问题，值得单独说清楚。</p>
+      <p><strong>坑一：冲突和过期笔记。</strong>前面那个 0x83 的问题，根子就是知识库里同时躺着两条互相矛盾的笔记。解决办法是入库时读 front matter 里的 <code>status</code> 和 <code>superseded_by</code>（RAG 篇提过），检索后按状态过滤：已被取代的版本默认不参与生成，除非用户明确问历史演变；真要引用旧版，就标清楚「此条已被 <code>superseded_by</code> 指向的笔记取代」。这样答案不会拿过期资料当现行结论。</p>
+      <p><strong>坑二：忠实度靠人看，量不起来。</strong>有了 quote 和 answer_claim 配对，就能写个粗但有用的校验——至少把数值和关键实体对一遍。工控笔记里最要命的就是数值和型号搞错：</p>
+      <pre><code>def verify_support(claim, quote):
+    # 简化版：检查断言里的数值/实体是否都出现在支撑句里
+    pat = r"0x[0-9a-fA-F]+|\bM\d+\b|\d+"
+    c_tokens = set(re.findall(pat, claim))
+    q_tokens = set(re.findall(pat, quote))
+    missing = c_tokens - q_tokens
+    if missing:
+        return False, f"断言里的 {missing} 在原文找不到，疑似幻觉"
+    return True, "数值与实体一致"</code></pre>
+      <p>这不是完整的自然语言推理，但能拦住最常见的错误——把 B 设备的 <code>0x83</code> 安到 A 设备上，数值对不上直接报警。把它接进 RAG 篇的四维评估，忠实度这一维就从「人工抽查」变成了「每次回归自动跑」。</p>
+      <p><strong>坑三：溯源粒度。</strong>标到行级太细，笔记改一句所有引用全失效；标到文档级又太粗，等于没标。我的甜点是<strong>段落级 + commit</strong>：段落足够稳定，commit 又能锁住当时的版本。笔记要配合一个习惯——<strong>一次提交写一个完整改动</strong>，别把八竿子打不着的三处修改塞进同一个 commit，否则溯源虽然指对了 commit，还得在里头翻半天。</p>
+
+      <h2>溯源怎么反哺评估和回放</h2>
+      <p>做到这一步，前面几篇其实被悄悄串成了一个闭环。这是我最看重的地方。</p>
+      <p>对 RAG 评估：黄金问答集里每条黄金答案都标了「应该依据哪篇笔记」，现在可以自动比对——系统给的 citation 指对了文档没有？忠实度校验过没过？换切法、调 top-k、改提示词之后，这些数字能直接回归，不用再靠肉眼。</p>
+      <p>对确定性重放：citation 连同工作台账一起写进事件日志。故障复现时，你不仅知道「模型答了什么」，还知道<strong>「当时检索到了哪几条笔记、每条的 commit 是什么」</strong>。这就像 JTAG trace 里不光记录了指令流，还记录了每次访存的地址——定位问题时的信息量完全不是一个级别。</p>
+      <p>换句话说，溯源是把「可验证」这三个字，从一句口号变成了一条能顺着走、还能自动跑的链路。RAG 篇负责「凭什么知道」，回放篇负责「故障能否复现」，这篇补上了「依据能否追溯」——八篇 Agent 系列到这里，主线第一次完整闭环。</p>
+
+      <h2>什么时候别上溯源</h2>
+      <p>老规矩，说清楚边界，别把它当银弹：</p>
+      <ul>
+        <li><strong>一次性问答、闲聊、头脑风暴</strong>不需要溯源。给「今天天气不错」配个 citation 是荒诞的，溯源成本只在需要长期可信、可复查的知识型答案上才划算。</li>
+        <li><strong>来源本身不可信时，溯源只是精确地告诉你垃圾来自哪里。</strong>它不提升答案质量，只提升问题定位速度。先把入库语料的治理做好（RAG 篇那套），溯源才有意义。</li>
+        <li><strong>笔记高频改动会推高维护成本。</strong>如果笔记天天改，commit 定位漂移得厉害，就得配一套规范——稳定的段落 ID、一次一提交、重要结论不轻易重写。这是流程成本，不是技术成本，但一样要算。</li>
+      </ul>
+
+      <h2>写在最后</h2>
+      <p>把这条线捋一遍：最小 Agent 讲循环与停止，MCP 讲连接与读写分离，日志分析讲外部内容只是数据，权限分级讲边界怎么落成策略，确定性重放讲故障能否复现，RAG 讲 Agent 凭什么知道，上下文工程讲有限内存里怎么管好该留的东西，这篇讲<strong>怎么让每条依据都能被走回去验证</strong>。主线始终是那句——<strong>把每一处不确定都说清楚、管起来、可验证。</strong>溯源，就是「可验证」落到知识层最后的那一环。</p>
+      <p>下一篇换个方向：写多 Agent 协作什么时候真的值得用——任务怎么拆、成本怎么算、失控怎么防。嵌入式里一个 MCU 干不了就上多核、上协处理器，但多核引入的同步与竞态反而更多；多 Agent 大概率是同一个道理。到时候见。</p>
+
+      <a class="back-link" href="../index.html">← 返回首页</a>
+    </article>
+
+    <footer class="site-footer">
+      <p>© 2026 <a href="https://github.com/Ssnail666" target="_blank" rel="noopener">Ssnail666</a> · 由 GitHub Pages 强力驱动</p>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var btn = document.getElementById('theme-toggle');
+      var saved = localStorage.getItem('theme');
+      if (saved) root.setAttribute('data-theme', saved);
+      btn.addEventListener('click', function () {
+        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-theme', next);
+        localStorage.setItem('theme', next);
+      });
+    })();
+  </script>
+</body>
+</html>
