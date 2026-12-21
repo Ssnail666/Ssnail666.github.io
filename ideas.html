@@ -28,6 +28,18 @@
       <!-- 新想法复制下面整个 <div class="idea-card"> 块，放在最上面 -->
       <div class="idea-card">
         <div class="idea-head">
+          <span class="idea-title">做一个多 Agent 协作的「血缘头 + 交接契约」小工具</span>
+          <span class="status status-idea">想法中</span>
+        </div>
+        <p>写多 Agent 协作时想到的：做一个零依赖小框架，每个子 Agent 的输出强制过一份 JSON schema（additionalProperties: False 杜绝口径漂移），消息自动带上血缘头（kb_commit / contract_version / trace_id）。汇总层据此一眼看出谁用了旧基线，出错时按 trace_id 把所有 Agent 轨迹串成一条链回放。把嵌入式里 ICD + 单一写入者 + 版本号这几条规矩，落成多 Agent 能直接用的护栏。</p>
+        <div class="idea-foot">
+          <span class="idea-date">记录于 2026 年 12 月 21 日</span>
+          <div class="tags"><span class="tag">AI Agent</span><span class="tag">多 Agent</span><span class="tag">可观测性</span></div>
+        </div>
+      </div>
+
+      <div class="idea-card">
+        <div class="idea-head">
           <span class="idea-title">做一个 citation 校验器：把「引用是否真能走回去」变成一条命令</span>
           <span class="status status-idea">想法中</span>
         </div>
@@ -325,10 +337,11 @@
           <span class="status status-wip">进行中</span>
         </div>
         <div class="progress">
-          <div class="progress-bar" style="width: 46%;"></div>
+          <div class="progress-bar" style="width: 48%;"></div>
         </div>
-        <p class="progress-label">目标：52 篇 / 已完成：24 篇</p>
+        <p class="progress-label">目标：52 篇 / 已完成：25 篇</p>
         <ul class="changelog">
+          <li><strong>2026-12-21</strong> — 发布第 25 篇文章《多 Agent 协作什么时候值得用：任务拆分、成本与失控边界》</li>
           <li><strong>2026-12-18</strong> — 发布第 24 篇文章《给 RAG 检索结果做可溯源标注：让每条答案都能指回原始笔记与 commit》</li>
           <li><strong>2026-12-17</strong> — 发布第 23 篇文章《上下文工程：Agent 长任务里如何管理记忆、裁剪历史与压缩状态》</li>
           <li><strong>2026-12-16</strong> — 发布第 22 篇文章《AI 时代人最核心的竞争力是什么》</li>
