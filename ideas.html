@@ -28,6 +28,18 @@
       <!-- 新想法复制下面整个 <div class="idea-card"> 块，放在最上面 -->
       <div class="idea-card">
         <div class="idea-head">
+          <span class="idea-title">做一个本地模型上板回归脚本：多档量化对照 + 混合负载压测</span>
+          <span class="status status-idea">想法中</span>
+        </div>
+        <p>写 int8 量化部署时想到的：把内存预算表、脱敏校准集版本、FP16/W8A16/W8A8/q4 多档任务级黄金集打分，以及推理与采集并发时的调度长尾和峰值 RSS 收成一条命令的产物。每次换模型、换 runtime 或换板子都跑一遍对照，让「benchmark 漂亮但现场不能用」在上线前就被拦住，结果连同模型哈希一起进回放日志。</p>
+        <div class="idea-foot">
+          <span class="idea-date">记录于 2026 年 12 月 24 日</span>
+          <div class="tags"><span class="tag">本地大模型</span><span class="tag">嵌入式</span><span class="tag">评估</span></div>
+        </div>
+      </div>
+
+      <div class="idea-card">
+        <div class="idea-head">
           <span class="idea-title">做一个嵌入式 Linux 现场观测包：四个默认视图 + 限时自动卸载</span>
           <span class="status status-idea">想法中</span>
         </div>
@@ -361,10 +373,11 @@
           <span class="status status-wip">进行中</span>
         </div>
         <div class="progress">
-          <div class="progress-bar" style="width: 52%;"></div>
+          <div class="progress-bar" style="width: 54%;"></div>
         </div>
-        <p class="progress-label">目标：52 篇 / 已完成：27 篇</p>
+        <p class="progress-label">目标：52 篇 / 已完成：28 篇</p>
         <ul class="changelog">
+          <li><strong>2026-12-24</strong> — 发布第 28 篇文章《本地大模型 int8 量化部署：精度、延迟与那些「上板就翻车」的真实原因》</li>
           <li><strong>2026-12-23</strong> — 发布第 27 篇文章《用 eBPF 给嵌入式 Linux 设备做无侵入可观测：从一次性能问题到生产现场》</li>
           <li><strong>2026-12-23</strong> — 发布第 26 篇文章《AI Coding 时代，如何让 AI 读懂一个大型嵌入式 C 项目》</li>
           <li><strong>2026-12-21</strong> — 发布第 25 篇文章《多 Agent 协作什么时候值得用：任务拆分、成本与失控边界》</li>
