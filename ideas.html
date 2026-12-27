@@ -28,6 +28,18 @@
       <!-- 新想法复制下面整个 <div class="idea-card"> 块，放在最上面 -->
       <div class="idea-card">
         <div class="idea-head">
+          <span class="idea-title">做一份驱动审查规则回归集：历史 bug 当正例、已放行改动当负例</span>
+          <span class="status status-idea">想法中</span>
+        </div>
+        <p>写 Agent 审查驱动改动时想到的：从 git 历史里把真实修过的中断上下文、加锁顺序、时序类 bug 挑出来，连同通过 review 且上板稳定的正常改动一起，做成带 commit sha 的回归集。每次新增或调整规则都先跑一遍，盯高危召回率、误报率和证据可定位率，让清单从事故里长出来而不是靠拍脑袋堆条目。</p>
+        <div class="idea-foot">
+          <span class="idea-date">记录于 2026 年 12 月 27 日</span>
+          <div class="tags"><span class="tag">AI Agent</span><span class="tag">驱动开发</span><span class="tag">评估</span></div>
+        </div>
+      </div>
+
+      <div class="idea-card">
+        <div class="idea-head">
           <span class="idea-title">做一个本地模型上板回归脚本：多档量化对照 + 混合负载压测</span>
           <span class="status status-idea">想法中</span>
         </div>
@@ -373,10 +385,11 @@
           <span class="status status-wip">进行中</span>
         </div>
         <div class="progress">
-          <div class="progress-bar" style="width: 54%;"></div>
+          <div class="progress-bar" style="width: 56%;"></div>
         </div>
-        <p class="progress-label">目标：52 篇 / 已完成：28 篇</p>
+        <p class="progress-label">目标：52 篇 / 已完成：29 篇</p>
         <ul class="changelog">
+          <li><strong>2026-12-27</strong> — 发布第 29 篇文章《用 AI Agent 审查驱动改动：中断上下文、锁规则与硬件时序的自动化检查清单》</li>
           <li><strong>2026-12-24</strong> — 发布第 28 篇文章《本地大模型 int8 量化部署：精度、延迟与那些「上板就翻车」的真实原因》</li>
           <li><strong>2026-12-23</strong> — 发布第 27 篇文章《用 eBPF 给嵌入式 Linux 设备做无侵入可观测：从一次性能问题到生产现场》</li>
           <li><strong>2026-12-23</strong> — 发布第 26 篇文章《AI Coding 时代，如何让 AI 读懂一个大型嵌入式 C 项目》</li>

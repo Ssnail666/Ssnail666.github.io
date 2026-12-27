@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>用 AI Agent 审查驱动改动：中断上下文、锁规则与硬件时序的自动化检查清单 | Ssnail666</title>
+  <meta name="description" content="驱动代码最怕的不是语法错，而是编译通过、测试也过，上板后在某个中断或并发窗口里偶发死锁。结合嵌入式 Linux 驱动实践，聊聊用 AI Agent 审查驱动改动时，哪些规则能固化为检查清单、怎么建立事实基线，以及哪些必须留给人。">
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+  <div class="theme-toggle-wrap">
+    <button id="theme-toggle" aria-label="切换深色模式">
+      <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4-1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M21 12.8A12 12 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+    </button>
+  </div>
+
+  <main class="container">
+    <article class="article">
+      <p class="article-meta"><time>2026 年 12 月 27 日</time><span class="dot">·</span>笔记<span class="dot">·</span>约 11 分钟</p>
+      <h1>用 AI Agent 审查驱动改动：中断上下文、锁规则与硬件时序的自动化检查清单</h1>
+
+      <p>上一篇写本地大模型量化时留了预告，说要写用 AI Agent 审查驱动改动。这个题我一直有点犹豫：驱动代码最忌讳「看起来很懂」的审查意见，一个把自旋锁和互斥锁混为一谈的建议，比没建议更危险。所以这篇不谈「让 AI 替你 review 代码」，只谈一件更实在的事——<strong>把驱动审查里那些靠老师傅记忆传承的隐性规则，变成机器能逐条核对的清单，再让 Agent 在清单边界内做语义推断。</strong></p>
+      <p>做嵌入式的都遇到过这种改动：函数挪到了中断下半部，编译过了；加了一把锁保护寄存器状态，常规测试也过了；设备在现场连续跑上十几个小时，某个中断和采集任务撞在一起，偶发死锁或者读出一组错值。这类问题几乎从来不是语法问题，而是<strong>执行上下文、并发契约和硬件时序</strong>三件事里有一件被悄悄破坏了。Agent 真正能帮上忙的地方，恰恰是把这三件事从「我记得好像不能这么写」变成「有据可查、可重复执行」。</p>
+
+      <h2>为什么只看 diff 审不出驱动问题</h2>
+      <p>普通代码审查读的是「这一行写了什么」，驱动审查读的是「这一行会在哪个上下文里、和谁竞争、以什么顺序碰到硬件」。同一个 <code>mutex_lock()</code>，放在字符设备的 <code>.read</code> 里天经地义，放到中断处理函数里就是一次随时可能发生的死锁；同一句寄存器写入，放在时钟使能之前，板子上可能只是偶尔起不来。</p>
+      <p>换句话说，判断的依据大半不在 diff 里，而在代码之外：</p>
+      <table>
+        <thead><tr><th>隐性约束</th><th>藏在什么地方</th><th>只看 diff 会漏掉什么</th></tr></thead>
+        <tbody>
+          <tr><td>执行上下文</td><td>probe 注册、request_irq、tasklet / workqueue / 定时器回调</td><td>某函数被调用时是否允许睡眠，调用链变了一层也不知道</td></tr>
+          <tr><td>锁与并发契约</td><td>结构体注释、驱动私有数据、同一硬件的多路径访问</td><td>新增路径没按既有顺序加锁，或错误分支没释放锁</td></tr>
+          <tr><td>硬件时序</td><td>芯片手册、设备树配置、复位与时钟流程</td><td>读写顺序、等待时间、屏障与 DMA 一致性被无意改动</td></tr>
+        </tbody>
+      </table>
+      <p>这也是上一篇 AI Coding 篇的延续：让 AI 读懂 C 项目，前提是先有代码地图；让 AI 审查驱动，前提是先有<strong>事实基线</strong>。没有基线就让它「看看这个 patch 有没有问题」，得到的往往是泛泛而谈的正确废话。</p>
+
+      <h2>第一步不是写提示词，是建事实基线</h2>
+      <p>在把任何 diff 交给 Agent 之前，我建议先用确定性工具抽一份可核对的事实清单，作为这次审查共享的上下文。它不负责下结论，只负责回答「这个函数到底跑在哪个上下文」「这把锁保护哪些字段」这类事实问题：</p>
+      <pre><code># 事实基线的四个来源（全部可由脚本离线生成，带文件:行号证据）
+1. 构建与配置：Kconfig / Makefile / defconfig / .dtsi（哪些路径被编译、硬件资源怎么配）
+2. 入口与调用图：probe / remove / request_irq / workqueue / timer 的静态调用链
+3. 同步原语清单：spinlock、mutex、completion、atomic 的定义点与加锁顺序
+4. 硬件访问点：ioremap 区域、寄存器宏、MMIO 读写、DMA 映射与释放位置</code></pre>
+      <p>这份清单要能指回具体文件和行号。原因和前面 RAG 溯源篇一样：<strong>没有证据的审查意见无法复核</strong>。而且基线要带版本号（内核版本、commit sha、设备树版本），换一次芯片型号或内核版本就得重新生成，不能拿旧地图审新代码。</p>
+
+      <h2>三张检查清单：哪些能查，怎么分档</h2>
+      <p>我把驱动审查拆成三张清单，每张都明确标出「确定性可查」和「需要语义判断」的边界。这比给 Agent 一句「仔细检查并发问题」有用得多。</p>
+
+      <h3>1. 中断上下文：先守住「不能睡」这条红线</h3>
+      <p>这一类的价值最高，也最适合自动化：调用链上一旦进入原子上下文，禁止睡眠的 API 就是硬规则，不需要「理解业务」就能判。常见组合是顶半部、自旋锁临界区、tasklet 里调用了 <code>mutex_lock</code>、<code>msleep</code>、<code>GFP_KERNEL</code> 分配、<code>copy_to_user</code> 或带阻塞的文件操作。</p>
+      <pre><code># rules/atomic-context.yaml（示意：规则 id、上下文判定、禁用符号、证据要求）
+- id: DRV-ATOMIC-001
+  title: 原子上下文禁止可能睡眠的调用
+  contexts: [hardirq, softirq, tasklet, spinlock_held]
+  forbid_symbols: [mutex_lock, msleep, schedule, GFP_KERNEL, copy_to_user]
+  severity: blocker
+  evidence:
+    - call_chain: "入口 -> 目标函数的静态路径"
+    - call_site: "文件:行号"
+- id: DRV-ATOMIC-002
+  title: 顶半部不得做耗时操作
+  contexts: [hardirq]
+  max_estimated_ops: "扫描循环 / 大块 copy / 等待类调用一律人工确认"
+  severity: warn</code></pre>
+      <p>这里有个容易漏的点：<strong>规则要沿调用链传播</strong>。改动可能只是把一个原本在 workqueue 里调用的辅助函数挪进了中断处理，函数体一个字没改。所以检查单元不能只看 diff  touching 的那几行，必须把「调用上下文变了」也当成一类变更来审。</p>
+
+      <h3>2. 锁规则：查顺序、查释放、查保护范围</h3>
+      <p>锁的问题比「能不能睡」更依赖上下文，但可以拆成三个可核对的问题：</p>
+      <ul>
+        <li><strong>顺序是否一致：</strong>两处路径分别先拿 A 锁再拿 B 锁、先拿 B 再拿 A，就是经典 AB-BA 死锁。可以把已存在的加锁顺序整理成一张偏序表，新增路径逐条对照——这和前面多 Agent 篇里「单一写入者 + 版本号」防竞态是同一个思路，先定规矩再查违约。</li>
+        <li><strong>所有退出路径是否释放：</strong>重点看 <code>goto err</code>、提前 return、错误码分支，以及 <code>spin_unlock_irqrestore</code> 的 flags 有没有被覆盖。</li>
+        <li><strong>锁保护的数据边界是否清楚：</strong>结构体里哪些字段归哪把锁管，最好在注释或注解里写明；新增字段或新增访问路径时，Agent 才能指出「这个字段在另一条路径上没持锁访问」。这一条确定性工具基本帮不上，正是语义推断的用武之地，但也最需要证据约束。</li>
+      </ul>
+      <p>运行时还有 lockdep 兜底，但 lockdep 只能发现它跑到的路径。静态清单的价值是<strong>在代码进板子之前，先拦住测试覆盖不到的那一条路径</strong>。</p>
+
+      <h3>3. 硬件时序：静态只能拦「忘了写」，不能证明「等够了」</h3>
+      <p>这是三张清单里最该保持谦逊的一张。时序对不对，最终以芯片手册、示波器和逻辑分析仪为准，Agent 读代码读不出来。但静态检查仍能拦住几类高频失误：</p>
+      <table>
+        <thead><tr><th>检查点</th><th>静态能查什么</th><th>必须实测什么</th></tr></thead>
+        <tbody>
+          <tr><td>上电与复位</td><td>时钟使能是否在寄存器访问之前、复位释放后有没有等待</td><td>复位脉冲宽度、稳定时间是否满足手册</td></tr>
+          <tr><td>中断与状态清除</td><td>中断使能、状态位清除、底半部调度的先后顺序</td><td>中断抖动、边沿触发的丢失窗口</td></tr>
+          <tr><td>DMA 与缓存</td><td><code>dma_map_*</code> / <code>dma_unmap_*</code> 是否配对，访问前后有无 <code>mb()</code> / <code>dma_rmb()</code></td><td>缓存一致性、总线竞争与真实吞吐</td></tr>
+          <tr><td>超时与重试</td><td>轮询寄存器有没有超时上限，错误分支有没有退出</td><td>最坏工况下的实际耗时与恢复行为</td></tr>
+        </tbody>
+      </table>
+      <p>把这栏「必须实测」明明白白留在报告里，比硬给一个「时序看起来没问题」的结论负责得多。<strong>审查清单能防止人忘事，不能替代测量。</strong></p>
+
+      <h2>把审查做成一条有边界的流水线</h2>
+      <p>真要落地，我不会让 Agent 直接读 git diff 自由发挥，而是把它夹在确定性工具中间，形成「先算事实 → 再让 Agent 推断 → 最后确定性校验」三段式：</p>
+      <pre><code># 1. 确定性层先跑：便宜、可复现、零幻觉
+checkpatch.pl --no-tree -f changed.diff
+sparse / clang-tidy -p build        # 上下文注解、锁注解、类型检查
+coccinelle                          # 语义补丁：跨文件的 API 替换与调用模式匹配
+
+# 2. Agent 层：只读输入 = diff + 事实基线 + 规则清单
+#    输出强制结构化，禁止无证据断言、禁止给修改代码的建议直接落盘
+agent-review --base <commit> --rules rules/ --baseline baseline-v3.json
+
+# 3. 校验层：行号是否存在、符号是否真实、规则 id 是否在白名单
+#    通过的 finding 才进入人工审阅；审查记录带 sha/规则版本进回放日志</code></pre>
+      <p>每张 finding 卡片强制四个字段：规则编号、证据（文件:行号 + 调用链或寄存器名）、风险等级、以及「需要人确认什么」。示意如下：</p>
+      <pre><code>{
+  "rule_id": "DRV-ATOMIC-001",
+  "severity": "blocker",
+  "evidence": ["drivers/foo/bar.c:218 irq_handler -> foo_flush",
+               "drivers/foo/bar.c:142 mutex_lock(&amp;priv-&gt;lock)"],
+  "claim": "顶半部调用链包含可能睡眠的 mutex_lock",
+  "human_check": "确认该路径是否真的由 request_irq 注册且未被改为线程化中断"
+}</code></pre>
+      <p>几个设计决定都来自前面几篇的积累：Agent <strong>只读不写</strong>，对应工具权限分级里的第一档；审查输入、规则集版本、基线版本和模型响应一起落日志，对应确定性重放，否则同一个 patch 下次报出不同结论根本没法排查；每张 finding 带证据指针，对应 RAG 溯源。至于运行态证据，如果静态阶段争不出结论，就别在提示词里来回拉扯，直接上 eBPF 抓一次真实路径——<strong>代码里的不确定性，最终要靠现场事实收口。</strong></p>
+
+      <h2>怎么证明它真的有用：拿历史 bug 做回归集</h2>
+      <p>判断这套清单是不是「看起来很美」，只有一个办法：从 git 历史里挑过去真实修过的驱动 bug，把修复前的 commit 喂给流水线，看它能不能报出来；同时挑一批已经过审、上板稳定的正常改动当负例，看它会不会乱叫。</p>
+      <p>需要盯的不是单一准确率，而是三个数：</p>
+      <ul>
+        <li><strong>高危规则召回率：</strong>原子上下文、加锁顺序这类一旦出问题就是死机或死锁的，宁可多报也不能漏。</li>
+        <li><strong>误报率：</strong>驱动工程师对「狼来了」的耐受度极低，误报一多，整份报告就会被整体忽略，比没有工具更糟。</li>
+        <li><strong>证据可定位率：</strong>报出来的问题能不能点着文件行号复核；无法复核的结论直接判不合格，不计入有效发现。</li>
+      </ul>
+      <p>新规则上线前先在这套回归集上跑一遍，只保留「抓得住真问题、又不制造告警疲劳」的条目。<strong>清单不是一次写完的，是从真实事故里一条条长出来的。</strong></p>
+
+      <h2>哪些必须留给人</h2>
+      <ul>
+        <li><strong>物理时序与电气特性：</strong>建立时间、保持时间、信号完整性、供电爬坡，Agent 看不见示波器上的波形。</li>
+        <li><strong>硬件设计意图：</strong>为什么某个寄存器要连续写两次、为什么某个中断必须屏蔽，往往只在芯片 errata 或硬件同事的口头约定里。</li>
+        <li><strong>并发与锁架构的重构：</strong>「该不该把锁拆细」「这段逻辑该挪到线程化中断还是工作队列」，是设计取舍，不是规则匹配。</li>
+        <li><strong>功能安全与责任签字：</strong>审查结论可以辅助，但上板放行的责任必须由人承担。Agent 不会为现场停机负责，这一点不会随着模型变强而改变。</li>
+      </ul>
+
+      <h2>写在最后</h2>
+      <p>把这几篇串起来看，主线其实一直没变：从最小 Agent 的停止条件、工具权限分级、确定性重放，到 RAG 溯源、上下文工程、多 Agent 交接契约，再到 AI Coding 读懂 C 项目、eBPF 取回运行态证据、本地量化模型进板子，<strong>每一步做的都是同一件事——把不确定说清楚、把边界管起来、把结论变得可验证。</strong></p>
+      <p>用 Agent 审查驱动改动也是这个思路的延续。它不是替老师傅拍板，而是把老师傅脑子里的「不能这么写」一条条写成可执行、带证据、能回归的检查清单；人则从重复核对里腾出手，去处理真正需要硬件知识和工程判断的部分。<strong>机器负责不遗忘，人负责担责任</strong>，大概是当下最稳的分工。</p>
+      <p>下一篇聊聊用 MCP 把边缘设备的本地模型与工具能力暴露给上层 Agent：离线场景下协议怎么取舍、权限边界怎么划，以及本地和远端两套工具栈怎么避免各说各话。</p>
+
+      <a class="back-link" href="../index.html">← 返回首页</a>
+    </article>
+
+    <footer class="site-footer">
+      <p>© 2026 <a href="https://github.com/Ssnail666" target="_blank" rel="noopener">Ssnail666</a> · 由 GitHub Pages 强力驱动</p>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var btn = document.getElementById('theme-toggle');
+      var saved = localStorage.getItem('theme');
+      if (saved) root.setAttribute('data-theme', saved);
+      btn.addEventListener('click', function () {
+        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-theme', next);
+        localStorage.setItem('theme', next);
+      });
+    })();
+  </script>
+</body>
+</html>
