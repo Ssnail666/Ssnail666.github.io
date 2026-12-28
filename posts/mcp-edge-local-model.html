@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>用 MCP 把边缘设备的本地模型与工具能力暴露给上层 Agent：离线场景下的协议取舍与权限边界 | Ssnail666</title>
+  <meta name="description" content="边缘网关上既有本地量化模型，又有 Modbus 与串口日志，怎么把这两类能力安全地暴露给上层 Agent？从「离线」到底意味着什么聊起，谈传输层取舍、模型与工具的能力建模、权限边界、双工具栈口径一致与断连回放。">
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+  <div class="theme-toggle-wrap">
+    <button id="theme-toggle" aria-label="切换深色模式">
+      <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4-1.4M17.7 17.7l1.4-1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M21 12.8A12 12 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+    </button>
+  </div>
+
+  <main class="container">
+    <article class="article">
+      <p class="article-meta"><time>2026 年 12 月 28 日</time><span class="dot">·</span>笔记<span class="dot">·</span>约 11 分钟</p>
+      <h1>用 MCP 把边缘设备的本地模型与工具能力暴露给上层 Agent：离线场景下的协议取舍与权限边界</h1>
+
+      <p>上一篇写用 Agent 审查驱动改动时留了预告，说要聊 MCP 在边缘侧的落地。前面第 17 篇已经写过 MCP 协议入门：Host / Client / Server、Tools / Resources / Prompts 三类能力，以及写寄存器的安全边界。这篇不再重复协议基础，只谈一个更具体的工程问题：<strong>一台跑着本地量化模型和工控采集程序的边缘网关，怎么把这两类能力干干净净地暴露给上层 Agent，并且断网、断连、并发到来时都不出乱子。</strong></p>
+      <p>我手头这类场景很典型：2GB 内存的 ARM 网关，一边通过 Modbus TCP 采集现场设备状态、串口收日志，一边跑一个 int8 量化的小模型做现场问答和日志摘要；上层可能是一个跑在工控机上的 Agent，也可能是运维手边的客户端。大家最常踩的坑不是协议不会写，而是把「本地模型」和「设备工具」混成一类能力塞出去，结果上层 Agent 把模型的猜测当成寄存器事实，或者在链路断开时把一条没确认的写操作缓存下来重连补发。<strong>边缘 MCP 的难点从来不在 JSON-RPC，而在边界。</strong></p>
+
+      <h2>先分清「离线」到底是哪一种离线</h2>
+      <p>工控现场说「离线」，可能指三件完全不同的事，传输层选型也完全不同。先把这个说清楚，比先挑框架重要得多：</p>
+      <table>
+        <thead><tr><th>现场约束</th><th>真实含义</th><th>传输层怎么选</th></tr></thead>
+        <tbody>
+          <tr><td>无外网</td><td>有局域网和稳定 IP，只是不能连公网模型服务</td><td>Streamable HTTP / SSE 跑在 LAN，配 TLS 或 mTLS；最简单也最好维护</td></tr>
+          <tr><td>无 TCP/IP</td><td>只有串口、CAN 或专网串口服务器，IP 都不保证</td><td>别把 MCP 报文硬塞进 Modbus 寄存器；在网关侧做本地代理，对外仍暴露 stdio / 本地 socket</td></tr>
+          <tr><td>同机调用</td><td>Agent 与采集程序、本地模型跑在同一台网关上</td><td>stdio 优先，进程边界天然清晰，断连等于进程退出，没有半开连接</td></tr>
+        </tbody>
+      </table>
+      <p>我的默认选择是<strong>stdio 加本地代理</strong>：Agent 进程以子进程方式拉起 MCP Server，能力协商、JSON-RPC 往返都在本机的 stdin/stdout 上完成，不依赖端口、不依赖 IP 配置、不需要证书轮换。现场真正需要跨机访问时，再在同机加一个监听 loopback 或内网地址的转发层，把 stdio 桥到 HTTP，而不是一上来就把 Server 改成网络服务。原因和第 13 篇聊零依赖时一样：<strong>边缘设备上少一个监听端口，就少一整套认证、防火墙与升级维护的负担。</strong></p>
+      <p>至于「用串口直接跑 MCP」，我不建议。串口帧长、重传、半双工仲裁和 Errata 都要自己兜，而 MCP 的 JSON-RPC 消息并不需要跑在物理链路上——<strong>把串口协议翻译成工具调用，是网关该干的活，不是协议该背的包袱。</strong></p>
+
+      <h2>本地模型和设备工具，不是一类能力</h2>
+      <p>最容易出事的设计，是把本地模型包装成一个普通工具，和「读寄存器」平级摆进 <code>tools/list</code>，然后指望上层 Agent 自己分辨哪句可信。这样等于把「事实」和「推断」放在同一个信任级别上，前面 RAG 溯源篇反复强调的证据链就断了。</p>
+      <p>我更倾向按三种角色拆开建模：</p>
+      <ul>
+        <li><strong>Resources 放事实与元信息：</strong>寄存器周期快照、串口日志尾部、设备台账，以及模型本身的元信息（模型哈希、量化档位、上下文长度、校准集版本）。它们有明确来源和时间戳，可以被逐条核对。</li>
+        <li><strong>Tools 放动作与计算：</strong>读某一段历史日志、做 addr2line 符号化、调用本地模型对一段日志做摘要、必要时写指定寄存器。每个工具在描述里必须写清「读什么、不读什么、耗时上界、是否确定性」。</li>
+        <li><strong>模型推理的结果只当候选证据：</strong>本地模型的输出要带它所依据的 resource 指针（日志范围、快照版本号），上层 Agent 需要自行核对或让人复核，绝不能拿模型摘要直接当控制输入。</li>
+      </ul>
+      <p>还有一个容易动心的能力：MCP 的 Sampling，即 Server 反向请求 Client 做模型推理。在离线边缘场景我建议直接关掉。它让边缘 Server 反过来依赖上层客户端的模型可用性，一旦上层没接模型或换了客户端，设备侧能力就跟着漂移；更麻烦的是，反向请求容易把现场原始日志带到不该去的地方。<strong>边缘侧的模型能自己跑就自己跑，别把推理依赖反向甩给上层。</strong></p>
+      <p>工具清单里带上契约版本与能力标注，能让上层一眼看出哪些是只读事实、哪些是不确定推断：</p>
+      <pre><code>{
+  "tools": [
+    {
+      "name": "edge.read_registers",
+      "description": "读取寄存器只读快照，返回带时间戳与 crc 的事实数据；不接受任何写参数",
+      "inputSchema": { "type": "object", "properties": {
+        "block": { "enum": ["status", "energy", "diagnostic"] }
+      }, "additionalProperties": false }
+    },
+    {
+      "name": "edge.local_model_summarize",
+      "description": "用本地 int8 模型摘要指定时间窗的日志；非确定性输出，必须附 resource_refs，耗时上界 8s",
+      "inputSchema": { "type": "object", "properties": {
+        "window_sec": { "type": "integer", "minimum": 10, "maximum": 300 },
+        "log_cursor": { "type": "string" }
+      }, "additionalProperties": false }
+    }
+  ],
+  "_meta": { "contract_version": "edge-v3", "offline": true, "model_sha": "sha256:9c41..." }
+}</code></pre>
+
+      <h2>权限边界：把「三档分级」落到边缘网关上</h2>
+      <p>前面第 19 篇把 Agent 工具权限分成只读、需确认、自动执行三档，这套分级在边缘侧可以直接复用，但要额外补三条现场约束。</p>
+      <pre><code># policy.yaml（边缘 MCP Server 侧执行，不信任上层传来的权限声明）
+default_deny: true
+contract_version: edge-v3
+tools:
+  edge.read_registers:      { tier: read_only }
+  edge.local_model_summarize:
+    tier: read_only
+    limits: { max_concurrent: 1, cpu_quota_percent: 25, max_tokens: 512 }
+  edge.write_param:
+    tier: confirm
+    whitelist: { register: ["0x0102", "0x0104"], min: 0, max: 100 }
+    require_rollback_snapshot: true
+    single_writer: true        # 同一时刻只接受一个写入者，带版本号
+  edge.reset_device:
+    tier: confirm
+    require_local_ack: true    # 必须由现场人员物理确认，Agent 不可代签</code></pre>
+      <ul>
+        <li><strong>本地模型也是被管资源：</strong>它不只是「只读工具」，还会抢 CPU、内存带宽和推理线程。第 28 篇提过推理线程抢实时采集的翻车现场，所以这里必须设并发上限和 CPU 配额，不能让上层 Agent 连续发起十几个摘要请求把采集周期拖垮。</li>
+        <li><strong>策略在边缘侧执行，不在上层执行：</strong>上层 Agent 可以请求写寄存器，但白名单、范围校验、单一写入者与回滚快照全部由网关自己把关。客户端说「我只要改一个参数」不构成授权，这和工控里「上位机指令不能绕过 PLC 联锁」是一个道理。</li>
+        <li><strong>断连默认拒绝：</strong>连接断开时，所有未完成的「需确认」请求立即作废，不缓存、不排队、不在重连后补发。现场最怕的就是网络抖了一下，三分钟前的一条写指令在恢复后突然执行。</li>
+      </ul>
+      <p>这三条和前面几篇是同一套逻辑：权限分级给分档，单一写入者与版本号防竞态（多 Agent 篇），断连默认拒绝是把「物理写操作只回放结果、不重执行」（确定性重放篇）提前落到链路层。<strong>离线系统里，失败要往安全侧倒，不能往「尽量完成上次请求」倒。</strong></p>
+
+      <h2>本地和远端两套工具栈，别各说各话</h2>
+      <p>很多团队会同时维护两套栈：联网时上层用云端 Agent + 云端模型，离线时切到边缘 Agent + 本地模型。切来切去最容易出的毛病不是模型能力差，而是<strong>工具名字、参数 schema、返回字段悄悄分叉</strong>——云端多返回一个 <code>confidence</code>，边缘少一个 <code>timestamp</code>，上层的解析代码就只在现场崩。</p>
+      <p>我的做法是让边缘 MCP Server 成为唯一的工具契约来源：两端共用一份 <code>contract_version</code> 和 JSON schema，能力协商时把版本号和模式（online / degraded）一并返回，上层按契约而不是按「我在哪套环境」来适配。缺能力必须显式声明为 <code>unavailable</code> 并给出原因，不能偷偷少给一个字段。这也和前面多 Agent 篇的交接契约、血缘头完全一致：<strong>版本化契约 + 显式降级，比运行时猜环境可靠得多。</strong></p>
+
+      <h2>断连、回放与审计：把每次调用钉死</h2>
+      <p>边缘场景的排障难点是「现场只出过一次，回到办公室怎么也复现不了」。JSON-RPC 往返本来就是天然的记录单元，只要把三层信息一起落进回放日志就够了：</p>
+      <pre><code>{"trace_id":"t-20261228-0913","contract_version":"edge-v3",
+ "model_sha":"sha256:9c41...","snapshot_sha":"sha256:33ae...",
+ "tool":"edge.local_model_summarize","tier":"read_only",
+ "request":{...},"model_response":{...},"resource_refs":["log:0910-0913"],
+ "elapsed_ms":1240,"result_sha":"sha256:7b02..."}</code></pre>
+      <p>其中 <code>snapshot_sha</code> 是关键：它把「这次推理时设备到底处于什么状态」钉住。否则就算录了模型和请求，过两分钟寄存器值变了，回放出来的结论也对不上。写操作则只记请求摘要、确认人、回滚快照和最终结果，<strong>回放时绝不重执行</strong>。审计日志写 tmpfs 并按容量滚动，避免把板子的 flash 写满——这是嵌入式里最朴素也最容易被忽略的一条。</p>
+
+      <h2>什么时候不该上 MCP</h2>
+      <ul>
+        <li><strong>单进程内的固定调用：</strong>采集程序和本地模型本来就在同一个进程里，直接函数调用最省事，套一层 JSON-RPC 只增加序列化开销和故障点。</li>
+        <li><strong>纯周期性确定性任务：</strong>定时抄表、阈值告警不需要 Agent 参与，更不需要动态工具发现，写个守护进程比什么协议都稳。</li>
+        <li><strong>强实时闭环：</strong>保护停机、电机控制、毫秒级联锁绝不能经过模型推理和 MCP 往返。Agent 可以解释现场、整理证据、给建议，但不能站进控制回路里。</li>
+      </ul>
+      <p>判断标准其实一直没变：<strong>需要让一个会推理的上层来动态选择工具时，MCP 才有价值；路径已经确定时，直接写代码。</strong></p>
+
+      <h2>写在最后</h2>
+      <p>把这几篇连起来看，边缘 MCP 是把之前攒下的几块拼图拼到了一起：协议层用 MCP 做能力发现（第 17 篇），事实层靠 Resources 和快照哈希提供可核对的证据（RAG 溯源篇），模型层守住 int8 量化与资源预算（第 28 篇），权限层用三档分级与单一写入者兜底（第 19、25 篇），故障层靠带快照哈希的回放日志收口（第 20 篇）。<strong>协议只是把边界搬到了进程之间，边界本身一条也不能少。</strong></p>
+      <p>边缘侧最舒服的状态，是上层 Agent 觉得自己只是在调一组干净、带版本、有证据的工具，而网关内部把离线传输、资源限额、确认与回滚全都默默挡住了。把复杂度留在设备侧，把确定性交给上层，这才是我在工控现场愿意用的设计。</p>
+      <p>下一篇聊聊用 Rust 写嵌入式 Linux 用户态守护进程：拿它来实现这样一个边缘 MCP Server 时，和现有 C 库做 FFI 互操作的真实成本到底在哪，以及什么时候值得换、什么时候别折腾。</p>
+
+      <a class="back-link" href="../index.html">← 返回首页</a>
+    </article>
+
+    <footer class="site-footer">
+      <p>© 2026 <a href="https://github.com/Ssnail666" target="_blank" rel="noopener">Ssnail666</a> · 由 GitHub Pages 强力驱动</p>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var btn = document.getElementById('theme-toggle');
+      var saved = localStorage.getItem('theme');
+      if (saved) root.setAttribute('data-theme', saved);
+      btn.addEventListener('click', function () {
+        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-theme', next);
+        localStorage.setItem('theme', next);
+      });
+    })();
+  </script>
+</body>
+</html>
