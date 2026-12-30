@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>用 Rust 写嵌入式 Linux 用户态守护进程：与现有 C 库 FFI 互操作的真实成本 | Ssnail666</title>
+  <meta name="description" content="拿 Rust 实现边缘 MCP Server 时，绕不开的和现有 C 采集库做 FFI 互操作。从 ABI 布局、unsafe 边界与 panic、errno 到 Result 的翻译、交叉编译与体积，到并发实时性边界，聊清楚 Rust 在嵌入式 Linux 用户态到底值不值得换。">
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+  <div class="theme-toggle-wrap">
+    <button id="theme-toggle" aria-label="切换深色模式">
+      <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4-1.4M17.7 17.7l1.4-1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M21 12.8A12 12 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+    </button>
+  </div>
+
+  <main class="container">
+    <article class="article">
+      <p class="article-meta"><time>2026 年 12 月 30 日</time><span class="dot">·</span>笔记<span class="dot">·</span>约 12 分钟</p>
+      <h1>用 Rust 写嵌入式 Linux 用户态守护进程：与现有 C 库 FFI 互操作的真实成本</h1>
+
+      <p>上一篇写边缘 MCP Server 时，结尾说了要聊用 Rust 写这个守护进程的代价。这篇就把话接完。先把场景钉死：一台 2GB 内存的 ARM 网关，现场已经跑着几套 C 写的程序——用厂商静态库做的 Modbus 采集、串口日志解析、一些 ioctl 级别的设备操作，现在要在上面再加一个「边缘 MCP Server」：接 stdio 或 loopback 的 JSON-RPC、管工具权限、控本地模型的并发配额、把每次调用落成回放日志。</p>
+      <p>这个进程的骨架是全新的，但它脚下踩的全是旧世界。<strong>Rust 在这里值不值得上，问题从来不是「Rust 安不安全、快不快」，而是「你和 C 之间那道缝要花多少力气去焊」。</strong>这道缝有个名字，叫 FFI。</p>
+
+      <h2>先定边界：哪些交给 Rust，哪些留给 C</h2>
+      <p>一上来就讨论「要不要把采集库也用 Rust 重写」，是把工程问题变成了信仰问题。我的分法是按「谁承担风险」来切：新代码里最容易出内存安全与并发问题的部分，交给 Rust；已经上板多年、供应商只给二进制、或者贴着硬件的部分，留在 C，用 FFI 包一层薄壳。</p>
+      <table>
+        <thead><tr><th>模块</th><th>归属</th><th>理由</th></tr></thead>
+        <tbody>
+          <tr><td>JSON-RPC、MCP 协议解析、工具路由</td><td>Rust</td><td>全新代码，输入不可信（上层 Agent 发来的任何东西），解析与状态机是 Rust 的舒适区</td></tr>
+          <tr><td>权限策略校验、配额与并发控制、回放日志</td><td>Rust</td><td>多线程共享状态，正是 C 里最容易写出竞态和泄漏的地方</td></tr>
+          <tr><td>Modbus 采集、串口收发</td><td>C（FFI 调用）</td><td>厂商静态库 + 已验证多年的时序，重写等于重新踩一遍现场坑</td></tr>
+          <tr><td>本地模型推理 runtime</td><td>C/C++（薄 C ABI 封装）</td><td>runtime 提供的是 C API，C++ 那层不能直接跨过来</td></tr>
+          <tr><td>内核驱动、设备树、中断与硬件操作</td><td>C</td><td>内核里没有 Rust 的立足之地（老内核更别想），这块想都别想</td></tr>
+        </tbody>
+      </table>
+      <p>切完之后，Rust 侧大概占七成代码量，但所有「让人睡不好觉」的部分都在 Rust 里；C 侧保持原样，只在外面加一层隔离。下面四节，就是这道缝上的四笔账。</p>
+
+      <h2>成本一：ABI 与内存布局，最容易在深夜炸的地方</h2>
+      <p>FFI 的第一笔账不是语法，是<strong>契约</strong>。C 和 Rust 各自对「一个结构体长什么样」有默认约定，默认约定不一样，编译器又不会提醒你，结果就是字段读串了、栈被踩了，而且往往在换了个编译选项或换了个目标架构之后才炸。</p>
+      <p>三件事必须钉死：</p>
+      <ul>
+        <li><strong>跨边界的结构体一律 <code>#[repr(C)]</code>。</strong>Rust 默认的 <code>repr(Rust)</code> 允许编译器重排字段顺序，只对 Rust 内部可见，跨 FFI 就是未定义行为。</li>
+        <li><strong>用固定宽度类型，别用 <code>long</code>。</strong>C 的 <code>long</code> 在 aarch64 Linux 上是 64 位，在 32 位 ARM 上是 32 位，在某些桌面平台又是另一回事。头文件里能改成 <code>uint32_t</code> 就改，改不了就在 Rust 侧老老实实用 <code>c_long</code>，别图省事写 <code>i64</code>。</li>
+        <li><strong>不要自己手写绑定。</strong>用 bindgen 从头文件生成，再用 cbindgen 把 Rust 导出的东西生成回头文件给 C 侧看，两头都不靠人肉抄写。bindgen 默认会把 C 的 enum 生成成常量而不是 Rust enum——这不是偷懒，是因为 C enum 的实际大小受编译器和编译选项影响，生成成常量比生成成 Rust enum 安全得多。</li>
+      </ul>
+      <p>但工具不是万能的。位域、函数指针的可空性、 unions、以及被 <code>#pragma pack</code> 压过的结构体，绑定生成器要么生成得很难用，要么生成得不对。我的兜底办法是<strong>在 C 头文件里加静态断言，在 Rust 测试里加尺寸断言，两边一起卡</strong>：</p>
+      <pre><code>/* modbus_gw.h —— 厂商头文件，我们自己加了一行断言 */
+typedef struct { uint16_t addr; uint16_t value; uint32_t ts_ms; } mb_reg_t;
+_Static_assert(sizeof(mb_reg_t) == 8, "mb_reg_t layout changed, check Rust binding");</code></pre>
+      <pre><code>#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MbReg { pub addr: u16, pub value: u16, pub ts_ms: u32 }
+
+#[test]
+fn layout_matches_c() {
+    assert_eq!(std::mem::size_of::&lt;MbReg&gt;(), 8);
+    assert_eq!(std::mem::align_of::&lt;MbReg&gt;(), 4);
+}</code></pre>
+      <p>一旦 C 侧有人加了个字段，C 编译就报错；一旦绑定生成错了，Rust 测试就红。<strong>布局问题必须在编译期解决，不能留到现场。</strong>另外，跨边界的布尔值别用 Rust 的 <code>bool</code>——C 里大量代码用 <code>int</code> 当布尔，值可能是 2 或 -1，Rust 的 <code>bool</code> 只认 0 和 1，读到别的值就是未定义行为。统一用 <code>c_int</code> 或 <code>u8</code> 最省心。</p>
+
+      <h2>成本二：unsafe 边界与 panic，不能让一条坏请求带走采集进程</h2>
+      <p>第二笔账是边界上的<strong>纪律</strong>。Rust 的 <code>unsafe</code> 不是「关掉检查」，它的准确含义是「这段代码的契约由我来担保，编译器不替你担保」。所以 FFI 的正确姿势是把所有 <code>unsafe</code> 收敛在一个很小的模块里，对外只暴露安全接口，并且每一条 <code>unsafe</code> 都写清楚「为什么成立」。</p>
+      <p>先看一个最常见的坑：<strong>panic 不能穿过 FFI 边界。</strong>在 <code>extern "C"</code> 函数里 panic，新版编译器会直接 abort 整个进程（老版本是未定义行为）。一个采集守护进程，因为上层发来一条畸形 JSON 就整个退出，现场会怎么骂你，用脚想都知道。正确做法是在边界上兜住：</p>
+      <pre><code>use std::ffi::{CStr, CString};
+use std::os::raw::c_char;
+
+// 导出的 C 接口：任何输入都不许让进程死掉
+#[no_mangle]
+pub extern "C" fn edge_handle_request(json: *const c_char) -&gt; *mut c_char {
+    let result = std::panic::catch_unwind(|| {
+        if json.is_null() { return Err("null input"); }
+        let text = unsafe { CStr::from_ptr(json) }.to_str().map_err(|_| "bad utf8")?;
+        handle_request(text)                        // 纯 Rust 逻辑，正常返回 Result
+    });
+    match result {
+        Ok(Ok(resp))  =&gt; into_c_string(resp),
+        Ok(Err(msg))  =&gt; into_c_string(format!("{{\"error\":\"{msg}\"}}")),
+        Err(_)        =&gt; into_c_string("{\"error\":\"internal\"}".to_string()),
+    }
+}
+
+// 返回的字符串归调用方释放，必须配对提供释放函数，否则每调一次漏一块
+#[no_mangle]
+pub extern "C" fn edge_free_string(p: *mut c_char) {
+    if !p.is_null() { unsafe { drop(CString::from_raw(p)); } }
+}</code></pre>
+      <p>注意里面有三个决定要讲清楚：<code>json.is_null()</code> 必须先判，空指针不是「空字符串」；返回的堆内存由谁释放要在接口上写明白（这里是「C 侧用 <code>edge_free_string</code> 还给我」），否则就是稳定的内存泄漏，跑一周把 2GB 吃光；还有 <code>CStr::from_ptr</code> 得到的借用只在这次调用期间有效，绝不能存起来下次再用，因为那块缓冲区可能是 C 侧复用的静态 buffer。</p>
+      <p>第二个坑是 <code>Send</code> / <code>Sync</code>。<code>Modbus</code> 这种句柄默认不是 <code>Send</code> 的，这是编译器在保护你：它不知道 C 那个上下文能不能跨线程用。如果 C 库文档明确写了「单个 <code>mb_ctx</code> 不可并发访问，但可以跨线程迁移」，你才可以写 <code>unsafe impl Send for Modbus {}</code>，并且最好在注释里附上手册的那一行。<strong>每一条 <code>unsafe impl</code> 都是一张欠条，将来出事要还的。</strong>我的默认策略更保守：一个句柄只属于一个线程，跨线程只传数据不传句柄，这样连欠条都不用写。</p>
+
+      <h2>成本三：错误码和所有权，C 的 int 到 Rust 的 Result</h2>
+      <p>C 的错误处理是一套约定：返回 <code>-1</code> 然后看 <code>errno</code>，或者返回负数当错误码，或者 out 参数里塞状态。<strong>这些约定只存在于文档和口头传说里，编译器一个字都不知道。</strong>FFI 要做的事，就是把这些约定翻译成 Rust 的类型系统能管的 <code>Result</code>，并且只翻译一次。</p>
+      <p>我们的 <code>mb_read_block</code> 约定是：返回值 <code>n &gt;= 0</code> 表示读到的寄存器条数，<code>n &lt; 0</code> 时 <code>-n</code> 就是错误码。翻译集中在一个地方：</p>
+      <table>
+        <thead><tr><th>C 返回值</th><th>Rust 错误</th><th>守护进程该怎么反应</th></tr></thead>
+        <tbody>
+          <tr><td><code>0</code> 到 <code>cap</code></td><td><code>Ok(n)</code></td><td>正常路径，写进快照</td></tr>
+          <tr><td><code>-ETIMEDOUT</code>(110)</td><td><code>MbError::Timeout</code></td><td>只计数、记录，交给上层决定是否重试；<strong>不在采集线程里盲重试三次</strong></td></tr>
+          <tr><td><code>-EAGAIN</code>(11)</td><td><code>MbError::Busy</code></td><td>链路忙，本轮跳过，下一周期再来</td></tr>
+          <tr><td><code>-EIO</code>(5)</td><td><code>MbError::Io</code></td><td>链路可能断了，降级并告警，别把半截数据当事实发出去</td></tr>
+          <tr><td><code>-EINVAL</code>(22)</td><td><code>MbError::BadArg</code></td><td>参数错了，这是代码 bug，记 error 级别</td></tr>
+        </tbody>
+      </table>
+      <p>关键是最后那列的「该怎么反应」——<strong>错误码翻译不只是把整数变成枚举，还要顺手把「谁负责重试」这个决定做掉。</strong>这一点和前面讲工具权限时说的「断连默认拒绝」是一回事：链路出问题时，守护进程要往安全侧倒，宁可这一轮没数据，也不能把过期数据贴上新的时间戳送出去。</p>
+      <p>所有权则靠 <code>Drop</code> 兜底。C 的句柄用 <code>NonNull&lt;MbCtx&gt;</code> 包起来，并且<strong>故意不实现 <code>Clone</code></strong>，让「句柄只有一个主人」这件事由编译器保证：</p>
+      <pre><code>pub struct Modbus { ctx: NonNull&lt;MbCtx&gt; }
+
+impl Modbus {
+    pub fn open(dev: &amp;str, baud: u32) -&gt; Result&lt;Self, MbError&gt; {
+        let c_dev = CString::new(dev).map_err(|_| MbError::BadArg)?;
+        let mut err: c_int = 0;
+        // SAFETY: c_dev 在调用期间存活；返回空指针时按 err 翻译错误
+        let raw = unsafe { mb_open(c_dev.as_ptr(), baud as c_int, &amp;mut err) };
+        NonNull::new(raw).map(|ctx| Modbus { ctx }).ok_or_else(|| MbError::from_errno(err))
+    }
+}
+
+impl Drop for Modbus {
+    fn drop(&mut self) {
+        // SAFETY: 不可 Clone，drop 只会发生一次
+        unsafe { mb_close(self.ctx.as_ptr()) }
+    }
+}</code></pre>
+      <p>这么写之后，Rust 侧再也不需要手动 <code>close</code>，提前 return、路径漏写、异常分支，全都自动关。<strong>这是 Rust 在 FFI 场景里最实在的一份红利：C 的释放逻辑被塞进了析构函数，泄漏从「靠 review 检查」变成了「编译器替你数着」。</strong>当然前提是你没有偷偷把它 <code>Clone</code> 出去，或者 <code>mem::forget</code> 掉。</p>
+
+      <h2>落到边缘 MCP Server：三个互操作点</h2>
+      <p>理论说完了，回到具体工程。这个守护进程和 C 世界的接触面其实就三处，每一处的处理方式都不一样：</p>
+      <ul>
+        <li><strong>Modbus 采集库（静态库 <code>.a</code>）：</strong>走上文那套「不透明句柄 + 安全包装」的路子，是最标准、风险最低的一类互操作。</li>
+        <li><strong>串口日志解析：</strong>如果旧程序是一堆散落的 C 函数加全局缓冲区，别硬绑进 Rust。更省事的做法是让旧程序继续跑，Rust 侧只读它的日志文件或 <code>/dev/tty</code>——<strong>用进程边界代替 FFI 边界</strong>，把「焊缝」的问题变成「两个进程怎么通信」的问题，往往更简单也更安全。</li>
+        <li><strong>本地模型 runtime（C API）：</strong>这是最脏的一处。runtime 内部是 C++，异常和 STL 类型绝对不能跨语言边界，必须在 C++ 那边写一层 <code>extern "C"</code> 的薄壳，只暴露「输入字节、输出字节、返回码」这种最朴素的东西。<strong>不要把 C++ 对象当不透明指针交给 Rust 再传回去调方法</strong>——那不是不行，是会让你把 C++ 的异常语义和对象生命周期全猜一遍。</li>
+      </ul>
+      <p>工程侧就是一份 <code>Cargo.toml</code> 加一个几十行的 <code>build.rs</code>：</p>
+      <pre><code>[profile.release]
+opt-level = "s"        # 保体积不保极致速度，嵌入式首选
+lto = "thin"
+codegen-units = 1
+panic = "abort"        # 减少展开表，但我们另有 catch_unwind 兜边界，见下文说明
+strip = true
+
+# build.rs
+fn main() {
+    println!("cargo:rustc-link-search=native=vendor/modbus/lib/aarch64");
+    println!("cargo:rustc-link-lib=static=modbus_gw");
+    println!("cargo:rerun-if-changed=vendor/modbus/lib/aarch64/libmodbus_gw.a");
+}</code></pre>
+      <p>这里有个小矛盾要说明：设了 <code>panic = "abort"</code> 之后 <code>catch_unwind</code> 其实抓不住 panic，会直接 abort。那为什么上面的边界代码还留着它？因为 <strong><code>catch_unwind</code> 的价值在于「默认构建（debug/测试）能兜住」</strong>，发布版用 abort 换体积是另一笔交易。要做「panic 绝不杀进程」这种承诺，就别用 <code>panic = "abort"</code>，改回 <code>unwind</code>，并且确认你的 <code>catch_unwind</code> 确实覆盖所有导出函数——这两种选择没有对错，但必须是有意识地选，而不是从模板里抄过来不知道自己在选什么。</p>
+      <p>还有一点：<code>panic = "abort"</code> 表面看是「出问题就死」，但在这个守护进程里反而更安全。因为这个进程的职责是代理现场设备，与其让它带着不变量已经被破坏的状态继续跑、把错的寄存器值发给上层，不如死掉让监控把它拉起来。<strong>「快速死掉」和「带病运行」，在工控现场后者更可怕。</strong></p>
+
+      <h2>交叉编译与体积：那些一定会遇到的小摩擦</h2>
+      <p>本地 <code>cargo build</code> 顺利不等于板上能跑。交叉编译到 aarch64 的坑基本都会踩一遍：先要 <code>rustup target add aarch64-unknown-linux-gnu</code>（或 <code>-musl</code>），再在 <code>.cargo/config.toml</code> 里指定 linker，然后发现厂商的 <code>.a</code> 是 glibc 编的，和 musl 静态链接时符号对不上。这些事没有巧办法，只有一条原则：<strong>要么全 glibc 动态链接，要么让厂商提供 musl 版本的库。</strong>我最后选了 glibc 动态链接，因为只换 Rust 这一个进程，犯不着为它去动整套工具链。</p>
+      <p>体积是另一个绕不开的话题。同样一个只做 JSON-RPC 转发的空壳，大致量级是这样的（aarch64、strip 后，具体数字随依赖变化）：</p>
+      <table>
+        <thead><tr><th>形态</th><th>体积量级</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td>纯 C，动态链接 glibc</td><td>几十 KB</td><td>没有 runtime，全靠手写</td></tr>
+          <tr><td>Rust，动态链接 glibc</td><td>几百 KB 到 1MB</td><td>带上 std 与 serde_json 之后，最常见的形态</td></tr>
+          <tr><td>Rust，musl 静态链接</td><td>1MB 上下</td><td>单文件好部署，但要和厂商 glibc 库打架</td></tr>
+        </tbody>
+      </table>
+      <p>结论是：这点体积差在 2GB 内存的网关上根本不是问题，<strong>真正的问题不是 flash 占了几百 KB，而是你有没有为「少一个依赖」付出别的代价。</strong>第 13 篇聊零依赖时说过，多引入一个 runtime 就多一套升级与审计的负担；在这个场景里，Rust 带来的是内存安全和并发正确性，这笔账划算。但如果你的板子只剩几 MB flash、跑一个极简的周期性采集任务，那 Rust 的 std 反而是负担。<strong>按场景算账，别按信仰站队。</strong></p>
+
+      <h2>并发与实时性：别把 async 当默认答案</h2>
+      <p>这是我最想劝退的一点。Rust 社区默认推荐 <code>tokio</code> 加 <code>async/await</code>，在边缘守护进程里它往往是过度设计，甚至有害。</p>
+      <p>第一个理由很物理：<strong>FFI 调用是阻塞的。</strong><code>mb_read_block</code> 在等串口回包的那几十毫秒里，占着的是一个操作系统线程，async 运行时对此无能为力。正确的做法是用 <code>spawn_blocking</code> 把它挪到阻塞线程池里，但这样一来「非阻塞」的好处已经被划掉了一大块，你还额外背上了异步运行时的线程池与调度开销。</p>
+      <p>第二个理由是实时性。<code>async</code> 任务的调度点由 await 决定，一个不小心在 async 函数里做了同步阻塞调用，整个执行器就被卡住了——这种 bug 在 C 里不存在，因为 C 根本没有「看起来非阻塞实则阻塞」的幻觉。工控场景里更直接的威胁是优先级反转：普通线程拿着 <code>Mutex</code>，高优先级采集线程在等，标准库的 <code>Mutex</code> 和大多数第三方锁都不做优先级继承。</p>
+      <p>所以我这个守护进程的结构很朴素：<strong>三个固定角色的线程，加一个有界 channel。</strong></p>
+      <pre><code>// 采集线程：只做采集，不做别的
+let (tx, rx) = std::sync::mpsc::sync_channel::&lt;Sample&gt;(16);   // 有界，满了就丢，绝不无限堆积
+
+std::thread::Builder::new().name("mb-poll".into()).spawn(move || {
+    let mb = Modbus::open("/dev/ttyS3", 115200).expect("open ttyS3");
+    loop {
+        match mb.read_block(1) {
+            Ok(regs) =&gt; {
+                // try_send 失败说明下游慢了，宁可丢这一帧也不能让采集线程被堵住
+                if tx.try_send(Sample::from(regs)).is_err() { DROPPED.fetch_add(1, Ordering::Relaxed); }
+            }
+            Err(MbError::Timeout) =&gt; { TIMEOUTS.fetch_add(1, Ordering::Relaxed); }
+            Err(e) =&gt; { eprintln!("modbus: {e}"); std::thread::sleep(Duration::from_millis(500)); }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}).expect("spawn mb-poll");
+// 另外两个线程：一个管 MCP 会话，一个管模型推理配额，rx 交给它们按策略取</code></pre>
+      <p>三个细节值得说：<strong>有界 channel</strong> 是硬约束，<code>sync_channel(16)</code> 满了 <code>try_send</code> 就失败，而不是悄悄把内存吃光——这是 OOM 最朴素也最有效的防线；<strong>采集线程里不做重试</strong>，超时了记一笔就往下走，重试策略是上层的事；<strong>采集线程里不做分配</strong>，<code>Vec</code> 的增长放在下游。</p>
+      <p>还得泼一盆冷水：<strong>Rust 不保证你不 OOM。</strong>它的安全边界是内存安全（不越界、不悬垂），不是「内存够用」。<code>Vec</code> 无限增长、字符串无限拼接、channel 没设上限，照样被 OOM killer 干掉，而且 Rust 程序被 OOM killer 选中的样子比 C 还难看——你没有机会在崩溃前打一行日志。</p>
+
+      <h2>什么时候别折腾：四问清单</h2>
+      <p>聊完成本，最后给一个可执行的判断。我每次犹豫要不要在嵌入式 Linux 上引 Rust，会问四个问题：</p>
+      <ol>
+        <li><strong>这个进程是不是「新代码 + 不可信输入」？</strong>如果是，Rust 收益最高。如果只是老代码换个语言重写一遍，那是在给自己找回归。</li>
+        <li><strong>项目里有没有人能在三天内看懂 <code>unsafe</code> 块？</strong>没有就是把内存安全换成了「没人敢改的 unsafe」，那比写 C 还糟。</li>
+        <li><strong>供应商的库给不给源码，libc 是不是 glibc？</strong>只给 <code>.a</code> 又只编了 glibc 版本，那静态链接 musl 的路线直接走不通，得接受动态链接。</li>
+        <li><strong>实时性要求到什么程度？</strong>毫秒级联锁、硬实时闭环，这活不该由用户态守护进程干，更不该由引了 runtime 的语言干。软实时、毫秒到十毫秒级的采集周期，Rust 完全胜任。</li>
+      </ol>
+      <p>四个问题里有两个答「否」，就别换。<strong>技术选型最贵的不是学新语言的时间，是那条缝上日后每一次改动都要重新确认的成本。</strong></p>
+
+      <h2>写在最后</h2>
+      <p>把这篇和前面几篇连起来看，其实是同一个思路在两条线上的延伸：前面十几篇讲的是「让 Agent 在边界里干活」——权限分级、确定性重放、溯源、契约；这篇讲的是「让新代码在旧世界的边界里干活」——ABI、unsafe、错误码、所有权。两者要的都是同一件事：<strong>把边界显式化，用机制而不是记忆去守住它。</strong></p>
+      <p>Rust 在这个场景里给的，不是「更快」，也不是「更时髦」，而是把 C 时代靠人肉纪律维持的那几件事——布局一致、释放配对、错误必查、并发不逃——变成了编译器替你看守的规则。代价是你要在那道缝上多花几天，把它焊结实。这笔买卖划不划算，取决于你这条缝有多长、以后还要改多少次。</p>
+      <p>下一篇换个方向：既然边缘侧已经能独立跑 Agent、又有本地模型，那联网时和云端 Agent 怎么协作？聊<strong>端云混合 Agent</strong>——离线降级与联网升级的策略、两端状态怎么保持一致，以及怎么用回放日志给这套切换做回归验证。</p>
+
+      <a class="back-link" href="../index.html">← 返回首页</a>
+    </article>
+
+    <footer class="site-footer">
+      <p>© 2026 <a href="https://github.com/Ssnail666" target="_blank" rel="noopener">Ssnail666</a> · 由 GitHub Pages 强力驱动</p>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var btn = document.getElementById('theme-toggle');
+      var saved = localStorage.getItem('theme');
+      if (saved) root.setAttribute('data-theme', saved);
+      btn.addEventListener('click', function () {
+        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-theme', next);
+        localStorage.setItem('theme', next);
+      });
+    })();
+  </script>
+</body>
+</html>
