@@ -28,6 +28,18 @@
       <!-- 新想法复制下面整个 <div class="idea-card"> 块，放在最上面 -->
       <div class="idea-card">
         <div class="idea-head">
+          <span class="idea-title">做一套端云切换回归矩阵：断连/重复投递/版本漂移下的协议级断言</span>
+          <span class="status status-idea">想法中</span>
+        </div>
+        <p>写端云混合 Agent 时想到的：基于已有的确定性回放日志，做一份故障注入矩阵，自动覆盖「联网→离线」「离线→联网」「断连期间写意图」「重复投递」「知识版本领先」「事实基线漂移」六类切换，断言写操作恰好一次、离线结论不丢降级标记与证据指针、fact_version 单调、冲突不自动合并。把「切换那几秒」从手工点测变成一条回归命令。</p>
+        <div class="idea-foot">
+          <span class="idea-date">记录于 2026 年 12 月 30 日</span>
+          <div class="tags"><span class="tag">AI Agent</span><span class="tag">边缘计算</span><span class="tag">回归测试</span></div>
+        </div>
+      </div>
+
+      <div class="idea-card">
+        <div class="idea-head">
           <span class="idea-title">给 C 库做一套「两层 crate」模板：-sys 薄绑定 + 安全包装层 + FFI 契约测试</span>
           <span class="status status-idea">想法中</span>
         </div>
@@ -409,10 +421,11 @@
           <span class="status status-wip">进行中</span>
         </div>
         <div class="progress">
-          <div class="progress-bar" style="width: 60%;"></div>
+          <div class="progress-bar" style="width: 62%;"></div>
         </div>
-        <p class="progress-label">目标：52 篇 / 已完成：31 篇</p>
+        <p class="progress-label">目标：52 篇 / 已完成：32 篇</p>
         <ul class="changelog">
+          <li><strong>2026-12-30</strong> — 发布第 32 篇文章《端云混合 Agent：离线降级与联网升级的策略、状态一致性与回归验证》</li>
           <li><strong>2026-12-30</strong> — 发布第 31 篇文章《用 Rust 写嵌入式 Linux 用户态守护进程：与现有 C 库 FFI 互操作的真实成本》</li>
           <li><strong>2026-12-28</strong> — 发布第 30 篇文章《用 MCP 把边缘设备的本地模型与工具能力暴露给上层 Agent：离线场景下的协议取舍与权限边界》</li>
           <li><strong>2026-12-27</strong> — 发布第 29 篇文章《用 AI Agent 审查驱动改动：中断上下文、锁规则与硬件时序的自动化检查清单》</li>
